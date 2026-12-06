@@ -1,0 +1,174 @@
+# CLAUDE.md: project handoff for Crown UPS Monitor
+
+Read this first. It holds everything a new session needs to keep working on this repo: what the app is, how it works,
+decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
+
+Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
+State at handoff (2026-12-07): **v1.1.3 released and installed on the owner's PC**; tested end-to-end including a real power cut.
+
+## What it is
+
+Windows tray app plus a Windows service that monitors a **Crown Micro CMUS-1200-M** UPS (1200 VA / 720 W, line-interactive)
+over USB. It shuts Windows down safely during a power cut, shows a live dashboard, and tracks battery health. It replaces the
+vendor's CD software, which only supports up to Windows 10. The owner wants it to be a polished, installable open-source project
+that anyone with a Crown / Megatec UPS can use. **Windows only** for now.
+
+## Owner preferences and decisions (settled)
+
+- **No code signing.** Owner declined SignPath and paid certificates. Don't push it again; the README/SECURITY.md already explain the SmartScreen warning.
+- **No paid services.** Free tooling only (GitHub Actions, CodeQL, Scorecard, Dependabot).
+- **No NUT dependency.** The app talks to the UPS directly. NUT was used briefly as an interim setup and has been removed from the PC.
+- **UI style = AMD Adrenalin software:** dark charcoal, full width (no side margins), red accent `#e0182d`, a top bar with a red logo
+  block, main tabs plus a second tab row, flat panels split by 2px dividers, centered label/value tiles, rows with the control on the right,
+  red toggles and buttons. Charts keep the blue/orange data palette (red means critical status).
+- **Safety first:** never add a code path that switches the UPS output off (`S<n>`, `S<n>R<m>`), never expose `TL` (deep test).
+  Shutdown must keep working when the tray app is closed or nobody is signed in.
+- Owner's chosen setting on their PC: shut down after **30 s** on battery, 10 s warning.
+- Commits use the GitHub no-reply email `41667480+MuhammadAliKhan1@users.noreply.github.com` (set in repo-local git config). Never use a personal email.
+- Release = push a `vX.Y.Z` tag; CI builds and publishes. Every release must include install + uninstall instructions (they come from `.github/release-notes.md`).
+- Explain things plainly; the owner is not a UPS or electronics specialist.
+
+## Hardware facts (verified on the real device)
+
+- USB device: `USB\VID_0001&PID_0000`, product string **`MEC0003`** (Megatec USB chip), HID usage page **0x86**.
+  Windows' "HID UPS Battery" driver only matches page 0x84, so Windows never treats it as a battery.
+- Protocol: **Megatec Q1**. Over USB each command is a **string-descriptor request** ("Krauler" style, per NUT `nutdrv_qx`),
+  done with `HidD_GetIndexedString` through the in-box HID driver. No driver or admin rights needed.
+
+  | Cmd | Index | Notes |
+  |---|---|---|
+  | `Q1` status | 0x03 | `(242.0 000.0 244.0 018 50.1 27.1 29.0 00001000` |
+  | `F` rating | 0x0D | `#   .   .  24.00   . ` (only the 24 V battery is filled in) |
+  | `I` info | 0x0C | `#` + spaces + `V3.8` (firmware only) |
+  | `T` 10-s test | 0x04 | During the test the UPS reports bits `10001100` (OB + CAL) |
+  | `TL` deep test | 0x05 | **not used** |
+  | `Q` beeper toggle | 0x07 | Returns ok but bit0 doesn't change on mains, so the state is unknowable. UI says "Mute / Unmute Alarm" |
+  | `C` / `CT` cancel | 0x0B | |
+- The UPS's readings **lag about 4 s** after a state change.
+- Battery: 24 V (2×12 V). Float voltage on mains 27.2–27.5 V. On battery at ~40% load it settles around 24.6–25.6 V.
+  Load reads ~18% on mains and ~40% on battery (inverter losses).
+- Mains here: ~240 V / 50 Hz.
+- Real power cut (2026-12-07): the app shut Windows down at 60 s as configured.
+
+## Architecture
+
+```
+UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, auto start, restarts on failure)
+                   Engine: poll every PollSeconds (2 s) -> evaluate -> shutdown.exe; history; events; battery health
+                   ApiServer: HttpListener http://localhost:47815/ (loopback only) + serves www/
+                        ^ HTTP (+ X-CrownUPS-Token header for changes)
+                 CrownUPS.exe (tray, per user, WinForms + WebView2) -> window shows the dashboard from the service
+```
+
+- **Target .NET Framework 4.8** (ships with Windows, patched by Windows Update; installer ~2.2 MB). Built with the .NET 10 SDK.
+  Language: C# `latest` on net48, so no `Math.Clamp`, no `string.Contains(char)`, no records or `init`. JSON uses `JavaScriptSerializer` (System.Web.Extensions); no NuGet JSON package.
+- Only NuGet dependency: `Microsoft.Web.WebView2` (tray). x64 only.
+- Data: `C:\ProgramData\CrownUPS\` holds `settings.json`, `api.token`, `api.port`, `battery.json`, `logs\events.log`, `logs\service.log`,
+  and `history\yyyy-MM-dd.csv`. The service sets the folder ACL to SYSTEM and Administrators full control, Users read
+  (the tray needs to read the token).
+
+### Code map
+
+| Path | What |
+|---|---|
+| `src/CrownUps.Core/Hid/` | P/Invoke (SetupAPI, hid.dll), HID enumeration |
+| `src/CrownUps.Core/Transport/` | `UsbHidTransport` (Krauler string indexes, "UPS No Ack" retry, action commands sent **once**), `SerialTransport` (2400 8N1, DTR on / RTS off), `TransportFactory` (never probes COM ports on its own) |
+| `src/CrownUps.Core/Protocol/` | `MegatecCommand` (text + USB index), `MegatecParser` (Q1/F/I), `BatteryEstimator` (NUT-style 10.4–13.0 V per 12 V block) |
+| `src/CrownUps.Core/Settings/AppSettings.cs` | All settings, defaults, and clamping in `Apply()` |
+| `src/CrownUps.Service/Engine.cs` | Poll loop, connect/reconnect (3 failures means comm lost), power-cut timer, shutdown/cancel, overload events, auto battery test, commands (allow-list) |
+| `src/CrownUps.Service/BatteryHealth.cs` | Health measurements and verdict (see below) |
+| `src/CrownUps.Service/ApiServer.cs` | Routes, token check (constant-time), Origin check, CSP and security headers, static files with path-traversal guard |
+| `src/CrownUps.Service/HistoryStore.cs` / `EventStore.cs` | 24 h in memory + daily CSV / event log |
+| `src/CrownUps.Service/ServiceSetup.cs` | `--install` / `--uninstall` through `sc.exe` (used by the installer) |
+| `src/CrownUps.Tray/` | `TrayContext` (icon, menu, 2 s polling, toasts via `NotifyIcon.ShowBalloonTip`), `DashboardForm` (WebView2, dark title bar via DWM, hide-to-tray, token injected only on own origin, external links open in the browser), `IconFactory`, `StartupRegistration` (HKCU Run) |
+| `www/index.html` | Whole dashboard (single file, vanilla JS/SVG, no external resources). Pages: Dashboard, History, Battery, Events, Settings, UPS Details. Deep links `#history` etc. |
+| `installer/CrownUPS.iss` | Inno Setup: service install, Start menu folder plus Uninstall, HKCU Run (task), WebView2 check, asks before deleting ProgramData on uninstall |
+| `build.ps1` | `dotnet publish` both apps to `build\app`, trims, adds licenses, runs ISCC to `dist\` |
+| `tools/make-icon.ps1` | Generates `assets/app.ico` and `assets/logo.png` |
+| `.github/workflows/` | `build.yml` (build; on tags: checksums, provenance attestation, release), `codeql.yml`, `scorecard.yml`. All actions **pinned to commit SHAs** |
+| `docs/PROTOCOL.md`, `docs/COMPATIBILITY.md` | Protocol notes / tested UPS list (community PRs welcome) |
+
+### API (http://localhost:47815)
+
+GET `/api/status` (everything: reading, rating, info, shutdown state, settings, battery summary, lastEventId) · `/api/history?minutes=` ·
+`/api/events?after=&max=` · `/api/settings` · `/api/battery` · `/api/serial-ports` · `/api/usb-devices` · `/api/history.csv?date=`.
+POST (needs header `X-CrownUPS-Token`): `/api/settings` (partial JSON of AppSettings keys), `/api/command` `{"command": "beeper.toggle" | "test.quick" | "test.cancel"}`.
+
+### Shutdown logic (Engine.Evaluate)
+
+On battery (bit7) for `ShutdownAfterSeconds`, or estimated charge ≤ `ShutdownAtBatteryPercent`, or low battery (bit6) → `shutdown.exe /s /f /t <warning>`.
+Power back before then → `shutdown /a`. Hibernate option uses its own countdown, then `shutdown /h`. If the USB link drops while on battery,
+the timer keeps running. On-battery during a test the app started (within 60 s) is **not** a power cut.
+
+### Battery health (BatteryHealth.cs, Method = 2)
+
+- During a test or power cut, record the **lowest** total battery voltage between 2 s and 12 s (test) or 16 s (outage), the load at that moment,
+  and the float voltage just before.
+- Index = (float − lowest) × lowest ÷ load%. Health % = median of the first 3 measurements ÷ median of the latest 3, per source (test / outage).
+- Verdict:
+  - **Replace now:** latest measurement collapsed (< 10.5 V per block, or a fault / low-battery flag).
+  - **Replace soon:** health < 60, or age ≥ expected life.
+  - **Fair:** health < 80, or within 6 months of expected life.
+  - **Good:** otherwise. **Not measured yet:** no measurements.
+- Measurements before `BatteryInstalledDate`, or with `Method != 2`, are ignored. The first formula (Method 1, an OCV reference) was discarded
+  because float surface charge made the drop look like almost nothing.
+- Owner's baseline: 2026-12-07, 27.5 → 25.6 V at 40% load (1.9 V drop), health 100%.
+- Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, 10:00–20:00 local, ≥ 10 min after the last test.
+
+## Build, run and test
+
+New PC setup (all free, per-user, no admin needed except Git):
+```powershell
+# .NET SDK (per-user)
+Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $env:TEMP\dotnet-install.ps1
+& $env:TEMP\dotnet-install.ps1 -Channel 10.0 -InstallDir "$env:LOCALAPPDATA\Microsoft\dotnet" -NoPath
+# Inno Setup 6 (download from jrsoftware.org, then install per-user)
+.\innosetup-6.x.exe /VERYSILENT /CURRENTUSER /SP-
+# Git for Windows + an SSH key added to GitHub (ssh-keygen -t ed25519), then:
+git clone git@github.com:MuhammadAliKhan1/crown-ups-monitor.git
+git config user.name MuhammadAliKhan1
+git config user.email 41667480+MuhammadAliKhan1@users.noreply.github.com
+```
+`build.ps1` finds `dotnet` and `ISCC` in PATH or in those per-user locations.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1 -Version 1.2.0        # build\app + dist\CrownUPS-Setup-1.2.0.exe
+# Dev run alongside the installed app. ALWAYS use --dry-run (never shuts down) and a separate port + data dir:
+src\CrownUps.Service\bin\Release\net48\CrownUpsService.exe --console --dry-run --data devdata --port 47816
+src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
+```
+- To preview dashboard changes without rebuilding: copy `www\*` into `src\CrownUps.Service\bin\Release\net48\www\`; the dev service serves it live.
+- In a plain browser the page is read-only (no token); inside the tray app the token is injected.
+- Screenshots for the README: headless Edge against `http://localhost:47815/#dashboard` (or `#history`, `#battery`) with `--window-size=1600,1000 --virtual-time-budget=8000`.
+- Installing a new build locally needs a **UAC prompt** (the owner must click Yes). Upgrades stop the service and tray, replace files, and restart the service.
+- No unit tests yet (see backlog).
+
+## Release process
+
+1. Bump `<Version>` in `Directory.Build.props` (keep it in sync with the tag).
+2. Commit and push to `main`; wait for build + CodeQL to pass.
+3. `git tag -a vX.Y.Z -m "Crown UPS Monitor X.Y.Z"` then `git push origin vX.Y.Z`.
+4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes from `.github/release-notes.md` (`{{VERSION}}` is replaced).
+Released so far: v1.1.2, v1.1.3.
+
+## Traps already hit (Windows PowerShell 5.1)
+
+- `Start-Process -ArgumentList @(...)` does **not** quote elements containing spaces (this folder used to be `...\Crown UPS`). Pass one string with embedded quotes.
+- `Set-Content -Encoding utf8` writes a **BOM**. For git commit messages use `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))` then `git commit -F path`.
+  (The first commit `42212f1` has a BOM in its subject; left as is to avoid a force-push.)
+- Here-strings piped to native exes don't reach stdin the way bash does; use a file.
+- Windows' built-in `ssh-keyscan` is too old for GitHub's key exchange. Use Git's `C:\Program Files\Git\usr\bin\ssh-keyscan.exe`, and verify against `https://api.github.com/meta` `ssh_key_fingerprints`.
+- Anonymous GitHub API: 60 requests per hour. Use public web pages (`/releases/expanded_assets/<tag>`) when rate-limited.
+- `NotifyIcon.Text` max 63 chars on .NET Framework (throws otherwise). Truncated in `TrayContext.SetText`.
+- The `HttpListener` prefix `http://localhost:<port>/` works without admin and gives DNS-rebinding protection for free.
+
+## Backlog / ideas (not started)
+
+- Unit tests for `MegatecParser`, `BatteryEstimator`, `BatteryHealth` verdicts, `AppSettings.Apply` (xUnit on net48 or a netstandard core).
+- Runtime-remaining estimate from the voltage slope during an outage (the UPS doesn't report runtime).
+- Optional "turn UPS output off after Windows shuts down" (`S<n>R<m>`): only sensible over RS-232; the USB chip's delay is unknown. Owner was told it's risky; don't add without discussion.
+- Confirm the alarm toggle actually mutes the beep (needs a power cut or test and listening).
+- Test on Windows 10, on other Crown/Megatec models, and the uninstaller; ARM64 build.
+- winget manifest; localization; Dependabot PR review cadence.
+- Scorecard improvements: branch protection on `main`, required reviews (owner works solo).
+- GitHub settings the owner may still need to enable: Private vulnerability reporting, Dependabot alerts, repo description and topics.
