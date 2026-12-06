@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>CrownUpsService</AssemblyName>
+    <RootNamespace>CrownUps.Service</RootNamespace>
+    <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.ServiceProcess" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CrownUps.Core\CrownUps.Core.csproj" />
+  </ItemGroup>
+
+  <!-- The dashboard page is served by the service, so it is available to the tray app and to any local browser. -->
+  <ItemGroup>
+    <Content Include="..\..\www\**\*" LinkBase="www" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

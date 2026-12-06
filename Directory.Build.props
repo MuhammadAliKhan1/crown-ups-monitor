@@ -1,0 +1,14 @@
+﻿<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Version>1.1.2</Version>
+    <Product>Crown UPS Monitor</Product>
+    <Company>Crown UPS Monitor contributors</Company>
+    <Copyright>Copyright (c) 2026 Crown UPS Monitor contributors</Copyright>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+</Project>

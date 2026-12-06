@@ -1,0 +1,962 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crown UPS Monitor</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #1c1c1c;          /* page */
+  --bar: #2a2a2a;         /* top bar */
+  --subbar: #232323;      /* second tab row */
+  --panel: #2a2a2a;       /* panels and cells */
+  --panel-2: #262626;     /* action cells, footers */
+  --hover: #323232;
+  --line: #1c1c1c;        /* 2px gaps between cells */
+  --ink: #ececec;
+  --ink-2: #a3a3a3;
+  --ink-3: #7c7c7c;
+  --accent: #e0182d;
+  --accent-hover: #f0283d;
+  --s1: #338ced; --s2: #e76624;
+  --grid: #383838; --axis: #4a4a4a;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  --good-text: #53c556; --critical-text: #eb6263;
+  --ob-band: rgba(251,179,21,0.14);
+  --input: #1f1f1f;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+button { font: inherit; color: inherit; }
+a { color: var(--s1); }
+code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.muted { color: var(--ink-2); }
+
+/* ---------- top bar ---------- */
+.appbar { position: sticky; top: 0; z-index: 20; }
+.bar1 { display: flex; align-items: stretch; height: 56px; background: var(--bar); box-shadow: 0 1px 0 rgba(0,0,0,.35); }
+.logo { width: 56px; background: var(--accent); display: grid; place-items: center; flex: none; }
+.logo svg { width: 30px; height: 30px; }
+.mainnav { display: flex; align-items: stretch; margin-left: 18px; }
+.mainnav button { background: none; border: 0; padding: 0 16px; font-size: 18px; color: var(--ink-2); cursor: pointer; position: relative; white-space: nowrap; }
+@media (max-width: 1050px) { .upsname { display: none; } .mainnav button { padding: 0 11px; font-size: 16px; } .mainnav button[aria-selected="true"]::after { left: 11px; right: 11px; } }
+.mainnav button:hover { color: var(--ink); }
+.mainnav button[aria-selected="true"] { color: var(--ink); }
+.mainnav button[aria-selected="true"]::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; height: 3px; background: var(--accent); }
+.bar1 .spacer { flex: 1; }
+.conn { display: flex; align-items: center; gap: 8px; padding: 0 20px; color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+.conn .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3); }
+.conn.live .dot { background: var(--good); }
+.conn.down .dot { background: var(--critical); }
+.upsname { display: flex; flex-direction: column; justify-content: center; padding: 0 20px; border-left: 1px solid #1f1f1f; color: var(--ink-2); font-size: 12px; line-height: 1.3; }
+.upsname b { color: var(--ink); font-weight: 600; font-size: 13px; }
+.bar2 { display: flex; align-items: stretch; height: 46px; background: var(--subbar); padding-left: 2px; border-bottom: 1px solid #191919; }
+.subnav { display: flex; align-items: stretch; }
+.subnav button { background: none; border: 0; padding: 0 16px; font-size: 16px; color: var(--ink-2); cursor: pointer; position: relative; }
+.subnav button:hover { color: var(--ink); }
+.subnav button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+.subnav button[aria-pressed="true"]::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; height: 3px; background: var(--accent); }
+.subnav .label { display: flex; align-items: center; padding: 0 16px; font-size: 16px; font-weight: 600; }
+.subnav .label::after { content: ""; }
+
+/* ---------- page ---------- */
+main { padding: 24px 28px 40px; }
+.page { display: none; }
+.page.active { display: block; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px 64px; }
+@media (max-width: 1100px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.sect-head { display: flex; justify-content: space-between; align-items: center; min-height: 40px; margin: 6px 0 14px; gap: 12px; }
+.sect-head h2 { margin: 0; font-size: 18px; font-weight: 600; color: #d6d6d6; }
+.stack > * + * { margin-top: 16px; }
+.banner { background: #3a2f12; border-left: 4px solid var(--warning); padding: 10px 14px; margin-bottom: 18px; font-size: 13px; }
+.banner.info { background: #1f2a38; border-left-color: var(--s1); }
+
+/* ---------- panels ---------- */
+.panel { background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.4); }
+.cells { display: grid; gap: 2px; background: var(--line); }
+.cells.c2 { grid-template-columns: 1fr 1fr; }
+.cell { background: var(--panel); padding: 26px 16px; text-align: center; min-height: 118px; display: flex; flex-direction: column; justify-content: center; }
+.cell .lbl { color: var(--ink-2); font-size: 13px; }
+.cell .val { font-size: 21px; color: var(--ink); margin-top: 2px; line-height: 1.25; }
+.cell .val .unit { font-size: 14px; color: var(--ink-2); margin-left: 3px; }
+.cell .sub { color: var(--ink-3); font-size: 12px; margin-top: 3px; }
+.meter { height: 6px; width: 70%; max-width: 220px; margin: 8px auto 0; background: #3a3a3a; overflow: hidden; }
+.meter > i { display: block; height: 100%; }
+.panel-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: var(--line); border-top: 2px solid var(--line); }
+.panel-foot button, .expander { background: var(--panel-2); border: 0; height: 42px; color: var(--ink-2); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; width: 100%; }
+.panel-foot button:hover, .expander:hover { background: var(--hover); color: var(--ink); }
+.panel-foot button.red, .btn-red { background: var(--accent); color: #fff; }
+.panel-foot button.red:hover, .btn-red:hover { background: var(--accent-hover); color: #fff; }
+.expander { border-top: 2px solid var(--line); }
+.chev { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+/* status hero */
+.status-cells { position: relative; }
+.status-cells .cell { min-height: 138px; }
+.status-badge { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 30px; height: 30px; z-index: 2; }
+.status-badge svg { width: 30px; height: 30px; display: block; }
+.status-panel.warning .status-cells .cell:first-child .val { color: var(--warning); }
+.status-panel.critical .status-cells .cell:first-child .val { color: var(--critical-text); }
+.countdown { font-size: 40px !important; font-weight: 600; letter-spacing: .02em; }
+.flags { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+.chip { background: #353535; padding: 1px 8px; font-size: 11px; color: var(--ink-2); }
+.chip b { color: var(--ink); margin-right: 3px; }
+
+/* setting / action rows (Adrenalin style) */
+.rows { display: grid; gap: 2px; background: var(--line); }
+.rowi { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px; background: var(--line); }
+.rowi > .l { background: var(--panel); padding: 11px 16px; }
+.rowi > .l .t { font-size: 14px; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+.rowi > .l .d { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.rowi > .r { background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; min-height: 56px; color: var(--ink-2); }
+button.r { border: 0; cursor: pointer; text-align: left; width: 100%; }
+button.r:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+button.r:disabled { cursor: not-allowed; opacity: .55; }
+.r svg.ic { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; flex: none; }
+.help { width: 17px; height: 17px; border: 1.5px solid var(--ink-2); border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; color: var(--ink-2); cursor: help; flex: none; }
+.r input[type=number], .r input[type=text], .r select { font: inherit; background: var(--input); color: var(--ink); border: 1px solid #3c3c3c; padding: 6px 8px; min-width: 0; }
+.r input[type=number] { width: 110px; text-align: right; }
+.r input[type=text], .r select { width: 100%; max-width: 280px; }
+.r select option { background: #262626; }
+.toggle { position: relative; width: 36px; height: 20px; flex: none; }
+.toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
+.toggle span { position: absolute; inset: 0; background: #4a4a4a; border-radius: 999px; cursor: pointer; transition: .15s; }
+.toggle span::before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+.toggle input:checked + span { background: var(--accent); }
+.toggle input:checked + span::before { transform: translateX(16px); }
+.toggle input:focus-visible + span { outline: 2px solid var(--s1); outline-offset: 2px; }
+.toggle input:disabled + span { opacity: .5; cursor: not-allowed; }
+.result { padding: 8px 16px; font-size: 13px; min-height: 36px; background: var(--panel-2); color: var(--ink-3); }
+.result.ok { color: var(--good-text); }
+.result.err { color: var(--critical-text); }
+
+.btn-outline { background: transparent; border: 1px solid #5a5a5a; color: var(--ink); padding: 8px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 10px; font-size: 14px; text-decoration: none; }
+.btn-outline:hover { background: var(--hover); }
+.btn-red { border: 0; padding: 10px 22px; cursor: pointer; font-weight: 600; }
+.btn-flat { background: #353535; border: 0; padding: 10px 18px; cursor: pointer; color: var(--ink); }
+.btn-flat:hover { background: #404040; }
+.btn-red:disabled, .btn-flat:disabled { opacity: .5; cursor: not-allowed; }
+
+/* events */
+.events { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; background: var(--line); }
+.events li { background: var(--panel); display: grid; grid-template-columns: 12px 170px minmax(0, 1fr); gap: 14px; padding: 10px 16px; align-items: start; font-size: 13px; }
+.events .ico { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
+.events time { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.events .msg { color: var(--ink-2); }
+.events .msg b { color: var(--ink); font-weight: 600; }
+.events.short { max-height: 330px; overflow: auto; }
+
+/* charts */
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 2px; background: var(--line); }
+.chart { position: relative; background: var(--panel); padding: 14px 16px 10px; }
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.chart-title { font-size: 14px; color: var(--ink); }
+.chart-title span { color: var(--ink-3); }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 2px; display: inline-block; }
+.chart svg { display: block; width: 100%; height: 200px; overflow: visible; touch-action: none; margin-top: 6px; }
+.chart svg text { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart svg .end-label { fill: var(--ink); font-weight: 600; }
+.tip { position: absolute; pointer-events: none; background: #333; border: 1px solid #444; padding: 6px 9px; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.4); white-space: nowrap; display: none; z-index: 5; }
+.tip .t { color: var(--ink-2); margin-bottom: 2px; }
+.tip .row { display: flex; align-items: center; gap: 6px; }
+.tip .row i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.band-key { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
+.band-key i { width: 16px; height: 10px; background: rgba(251,179,21,0.35); display: inline-block; }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 9px 16px; border-top: 2px solid var(--line); vertical-align: top; background: var(--panel); }
+th { color: var(--ink-3); font-weight: 600; border-top: 0; background: var(--panel-2); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td:first-child { color: var(--ink-2); }
+.scroll-x { overflow-x: auto; }
+
+/* settings save bar */
+.savebar { position: sticky; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 12px 0; margin-top: 18px; background: linear-gradient(to top, var(--bg) 70%, transparent); }
+.savebar .msg { font-size: 13px; color: var(--ink-3); }
+.savebar .msg.ok { color: var(--good-text); }
+.savebar .msg.err { color: var(--critical-text); }
+.settings-group + .settings-group { margin-top: 26px; }
+footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.6; }
+</style>
+</head>
+<body>
+
+<header class="appbar">
+  <div class="bar1">
+    <div class="logo" title="Crown UPS Monitor">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="10" width="19" height="13" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><rect x="24" y="13.5" width="3" height="6" fill="#fff"/><path d="M16.2 11.5 11 17.2h3.6l-1.8 4.5 6-6.3h-3.6l1.9-3.9z" fill="#fff"/></svg>
+    </div>
+    <nav class="mainnav" role="tablist" id="mainnav">
+      <button role="tab" data-page="dashboard" aria-selected="true">Dashboard</button>
+      <button role="tab" data-page="history" aria-selected="false">History</button>
+      <button role="tab" data-page="battery" aria-selected="false">Battery</button>
+      <button role="tab" data-page="events" aria-selected="false">Events</button>
+      <button role="tab" data-page="settings" aria-selected="false">Settings</button>
+      <button role="tab" data-page="details" aria-selected="false">UPS Details</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="conn" id="conn" role="status"><span class="dot"></span><span id="connText">Connecting…</span></div>
+    <div class="upsname"><b id="upsName">Crown UPS Monitor</b><span id="upsTransport">–</span></div>
+  </div>
+  <div class="bar2"><div class="subnav" id="subnav"></div></div>
+</header>
+
+<main>
+  <div class="banner" id="dryRunBanner" hidden><b>Test mode.</b> The service is running with <code>--dry-run</code>: it logs what it would do but will not shut Windows down.</div>
+
+  <!-- ================= DASHBOARD ================= -->
+  <section class="page active" id="page-dashboard">
+    <div class="cols">
+      <div>
+        <div class="sect-head"><h2>Power Status</h2></div>
+        <div class="stack">
+          <div class="panel status-panel" id="statusPanel">
+            <div class="cells c2 status-cells">
+              <div class="cell"><div class="lbl" id="stLabel">UPS Status</div><div class="val" id="stTitle">Waiting for data…</div><div class="sub" id="stSub"></div><div class="flags" id="stFlags"></div></div>
+              <div class="status-badge" id="stBadge"></div>
+              <div class="cell"><div class="lbl" id="sdLabel">Automatic Shutdown</div><div class="val" id="sdTitle">–</div><div class="sub" id="sdSub"></div></div>
+            </div>
+            <div class="panel-foot">
+              <button data-goto="events">View Events <svg class="chev" viewBox="0 0 16 16"><path d="M5 11 11 5M6 5h5v5"/></svg></button>
+              <button class="red" data-goto="settings">Shutdown Settings <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
+            </div>
+          </div>
+
+          <div class="rows panel">
+            <div class="rowi">
+              <div class="l"><div class="t">Automatic Shutdown <span class="help" title="Shuts Windows down cleanly when the power has been out for the set time.">?</span></div><div class="d">Turns Windows off safely during a power cut</div></div>
+              <div class="r"><span id="quickShutdownText">–</span><label class="toggle"><input type="checkbox" id="quickShutdown"><span></span></label></div>
+            </div>
+            <div class="rowi">
+              <div class="l"><div class="t">Alarm Beep <span class="help" title="Many units only show the beeper change while running on battery.">?</span></div><div class="d">Mute or unmute the beep during a power cut</div></div>
+              <button class="r" data-cmd="beeper.toggle"><span>Toggle Alarm</span><svg class="ic" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
+            </div>
+            <div class="rowi">
+              <div class="l"><div class="t">Battery Test <span class="help" title="The UPS switches to battery for about 10 seconds. It does not trigger the automatic shutdown.">?</span></div><div class="d">Runs the UPS on battery for about 10 seconds</div></div>
+              <button class="r" data-cmd="test.quick" data-confirm="Run a quick battery test? The UPS switches to battery for about 10 seconds. This does not trigger the automatic shutdown."><span>Run Quick Test</span><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+            </div>
+            <div class="rowi">
+              <div class="l"><div class="t">Cancel Battery Test</div><div class="d">Ends a test in progress</div></div>
+              <button class="r" data-cmd="test.cancel"><span>Cancel Test</span><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg></button>
+            </div>
+            <div class="result" id="cmdResult" role="status">Commands that could switch off power to your PC are deliberately not available.</div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="sect-head"><h2>Live Readings</h2><a class="btn-outline" href="/api/history.csv">Download Today's CSV <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></a></div>
+        <div class="stack">
+          <div class="panel">
+            <div class="cells c2" id="tilesPower"></div>
+            <button class="expander" data-goto="history"><svg class="chev" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg>Power History</button>
+          </div>
+          <div class="panel">
+            <div class="cells c2" id="tilesBattery"></div>
+            <button class="expander" data-goto="details"><svg class="chev" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg>More Details</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sect-head" style="margin-top:28px"><h2>Recent Events</h2><button class="btn-outline" data-goto="events">All Events <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button></div>
+    <ol class="events short panel" id="recentEvents"></ol>
+  </section>
+
+  <!-- ================= HISTORY ================= -->
+  <section class="page" id="page-history">
+    <div class="sect-head"><h2>History</h2><span class="band-key"><i></i>Shaded = running on UPS battery</span></div>
+    <div class="charts panel" id="charts"></div>
+    <div class="sect-head" style="margin-top:28px"><h2>Readings Table</h2><span class="muted" style="font-size:13px">Latest 30 points of the selected range</span></div>
+    <div class="panel scroll-x" id="recentTable"></div>
+  </section>
+
+  <!-- ================= BATTERY ================= -->
+  <section class="page" id="page-battery">
+    <div class="cols">
+      <div>
+        <div class="sect-head"><h2>Battery Health</h2></div>
+        <div class="stack">
+          <div class="panel status-panel" id="bhPanel">
+            <div class="cells c2 status-cells">
+              <div class="cell"><div class="lbl">Health</div><div class="val" id="bhVerdict">–</div><div class="sub" id="bhVerdictSub"></div></div>
+              <div class="status-badge" id="bhBadge"></div>
+              <div class="cell"><div class="lbl">Health Score</div><div class="val countdown" id="bhScore">–</div><div class="sub">Compared with this battery's first measurements</div></div>
+            </div>
+            <div class="panel-foot">
+              <button id="bhReplaced">I Replaced the Battery</button>
+              <button class="red" id="bhTest">Run Battery Test <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
+            </div>
+          </div>
+          <div class="result" id="bhReasons" style="background:var(--panel)"></div>
+          <div class="rows panel">
+            <div class="rowi"><div class="l"><div class="t">Battery Age</div><div class="d" id="bhInstalled">–</div></div>
+              <div class="r" style="flex-direction:column;align-items:stretch;justify-content:center;gap:6px"><span id="bhAge" style="color:var(--ink)">–</span><div class="meter" style="width:100%;max-width:none;margin:0"><i id="bhAgeBar"></i></div></div></div>
+            <div class="rowi"><div class="l"><div class="t">Replace By</div><div class="d">Based on the expected life in Settings</div></div><div class="r"><span id="bhReplaceBy" style="color:var(--ink)">–</span></div></div>
+            <div class="rowi"><div class="l"><div class="t">Power Cuts</div><div class="d" id="bhSince">–</div></div><div class="r"><span id="bhOutages" style="color:var(--ink)">–</span></div></div>
+            <div class="rowi"><div class="l"><div class="t">Last Battery Test</div><div class="d">Manual or automatic</div></div><div class="r"><span id="bhLastTest" style="color:var(--ink)">–</span></div></div>
+            <div class="rowi"><div class="l"><div class="t">Next Automatic Test</div><div class="d">Only on mains with a full battery, 10:00–20:00</div></div><div class="r"><span id="bhNextTest" style="color:var(--ink)">–</span></div></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="sect-head"><h2>Load Measurements</h2><span class="muted" style="font-size:13px">Taken during every battery test and power cut</span></div>
+        <div class="stack">
+          <div class="panel chart" id="bhChart" style="padding:14px 16px 10px">
+            <div class="chart-head"><span class="chart-title">Health score <span>(%)</span></span><span class="legend"><span><i style="background:var(--s1)"></i>Battery test</span><span><i style="background:var(--s2)"></i>Power cut</span></span></div>
+            <svg role="img" aria-label="Battery health score per measurement"></svg>
+          </div>
+          <div class="panel scroll-x"><table id="bhTable"></table></div>
+          <div class="result" style="background:var(--panel);line-height:1.6">
+            <b style="color:var(--ink)">How this works.</b> The UPS doesn't report battery health, so the app measures it. When the UPS runs on its battery,
+            the app records how far the voltage drops from the charging voltage to its lowest point under load. An ageing battery drops further under the same load,
+            because its internal resistance rises. Each measurement is compared with the battery's
+            first ones: 80% or more is good, below 60% means replace soon. A battery that collapses during a test needs replacing now. Age adds a reminder
+            in any case: sealed lead-acid UPS batteries usually last 3–5 years.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= EVENTS ================= -->
+  <section class="page" id="page-events">
+    <div class="sect-head"><h2>Events</h2><span class="muted" style="font-size:13px">Saved in <code>C:\ProgramData\CrownUPS\logs\events.log</code></span></div>
+    <ol class="events panel" id="allEvents"></ol>
+  </section>
+
+  <!-- ================= SETTINGS ================= -->
+  <section class="page" id="page-settings">
+    <div class="banner info" id="readOnlyBanner" hidden>Settings are read-only in a web browser. Open <b>Crown UPS Monitor</b> from the tray icon to change them.</div>
+    <form id="settingsForm" autocomplete="off">
+      <div class="settings-group" id="grp-shutdown">
+        <div class="sect-head"><h2>Automatic Shutdown</h2></div>
+        <div class="rows panel">
+          <div class="rowi"><div class="l"><div class="t">Shut Down During a Power Cut</div><div class="d">Closes Windows cleanly before the battery runs out</div></div>
+            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="ShutdownEnabled"><span></span></label></div></div>
+          <div class="rowi"><div class="l"><div class="t">Seconds on Battery</div><div class="d">0 turns the timer off. 60 s rides out short flickers.</div></div>
+            <div class="r"><span>Seconds</span><input type="number" id="ShutdownAfterSeconds" min="0" max="3600" step="5"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Battery Percentage</div><div class="d">Also shut down at this % (0 = off). Estimated from voltage.</div></div>
+            <div class="r"><span>Percent</span><input type="number" id="ShutdownAtBatteryPercent" min="0" max="90" step="5"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Low Battery Signal</div><div class="d">Shut down when the UPS reports low battery</div></div>
+            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="ShutdownOnLowBattery"><span></span></label></div></div>
+          <div class="rowi"><div class="l"><div class="t">Action</div><div class="d">Hibernate keeps open apps but needs hibernation enabled</div></div>
+            <div class="r"><select id="ShutdownAction"><option value="shutdown">Shut down</option><option value="hibernate">Hibernate</option></select></div></div>
+          <div class="rowi"><div class="l"><div class="t">Warning Time</div><div class="d">Windows shows a message for this long. Power returning cancels it.</div></div>
+            <div class="r"><span>Seconds</span><input type="number" id="ShutdownWarningSeconds" min="0" max="300"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-group" id="grp-notifications">
+        <div class="sect-head"><h2>Notifications</h2></div>
+        <div class="rows panel">
+          <div class="rowi"><div class="l"><div class="t">Power Events</div><div class="d">Power cut, power restored, shutdown, low battery, high load</div></div>
+            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="NotifyPowerEvents"><span></span></label></div></div>
+          <div class="rowi"><div class="l"><div class="t">Connection Events</div><div class="d">UPS disconnected or reconnected</div></div>
+            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="NotifyConnectionEvents"><span></span></label></div></div>
+          <div class="rowi"><div class="l"><div class="t">High Load Warning</div><div class="d">Warn when load reaches this % (0 = off)</div></div>
+            <div class="r"><span>Percent</span><input type="number" id="OverloadPercent" min="0" max="100" step="5"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-group" id="grp-connection">
+        <div class="sect-head"><h2>UPS &amp; Connection</h2></div>
+        <div class="rows panel">
+          <div class="rowi"><div class="l"><div class="t">UPS Name</div><div class="d">Shown in the app</div></div>
+            <div class="r"><input type="text" id="UpsName" maxlength="80"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Rated Power</div><div class="d">Used to show load in watts. The CMUS-1200-M is 720 W.</div></div>
+            <div class="r"><span>Watts</span><input type="number" id="RatedWatts" min="0" max="100000" step="10"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Connection</div><div class="d">USB cable, or an RS-232 serial cable</div></div>
+            <div class="r"><select id="Connection"><option value="usb">USB</option><option value="serial">RS-232 serial (COM port)</option></select></div></div>
+          <div class="rowi" id="serialField"><div class="l"><div class="t">Serial Port</div><div class="d">The app never probes serial ports on its own</div></div>
+            <div class="r"><select id="SerialPort"></select></div></div>
+          <div class="rowi" id="usbField"><div class="l"><div class="t">USB IDs (VID:PID)</div><div class="d" id="usbHelp">0001:0000 is the Megatec MEC0003 chip used by Crown UPSes</div></div>
+            <div class="r"><input type="text" id="UsbDeviceIds" maxlength="200"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Read Interval</div><div class="d">How often the UPS is read</div></div>
+            <div class="r"><span>Seconds</span><input type="number" id="PollSeconds" min="1" max="30"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-group" id="grp-battery">
+        <div class="sect-head"><h2>Battery</h2></div>
+        <div class="rows panel">
+          <div class="rowi"><div class="l"><div class="t">Battery Installed On</div><div class="d">The date the current battery was bought or fitted. Change it when you replace the battery.</div></div>
+            <div class="r"><input type="text" id="BatteryInstalledDate" placeholder="YYYY-MM-DD" maxlength="10" style="max-width:140px"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Expected Battery Life</div><div class="d">Sealed lead-acid UPS batteries usually last 3–5 years (less in hot rooms)</div></div>
+            <div class="r"><span>Years</span><input type="number" id="BatteryExpectedLifeYears" min="1" max="15"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Automatic Battery Test</div><div class="d">Every this many days (0 = off). 10 seconds on battery, only on mains with a full battery, 10:00–20:00.</div></div>
+            <div class="r"><span>Days</span><input type="number" id="BatteryAutoTestDays" min="0" max="365"></div></div>
+        </div>
+      </div>
+
+      <div class="settings-group" id="grp-data">
+        <div class="sect-head"><h2>Data</h2></div>
+        <div class="rows panel">
+          <div class="rowi"><div class="l"><div class="t">Keep History</div><div class="d">Daily CSV files in <code>C:\ProgramData\CrownUPS\history</code></div></div>
+            <div class="r"><span>Days</span><input type="number" id="HistoryDays" min="1" max="3650"></div></div>
+        </div>
+      </div>
+
+      <div class="savebar">
+        <button type="submit" class="btn-red" id="saveBtn">Save Settings</button>
+        <button type="button" class="btn-flat" id="resetBtn">Undo Changes</button>
+        <span class="msg" id="saveResult" role="status"></span>
+      </div>
+    </form>
+
+    <div class="settings-group" id="grp-desktop" hidden>
+      <div class="sect-head"><h2>Desktop App</h2></div>
+      <div class="rows panel">
+        <div class="rowi"><div class="l"><div class="t">Start When I Sign In</div><div class="d">Opens minimized to the system tray</div></div>
+          <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="StartWithWindows"><span></span></label></div></div>
+        <div class="rowi"><div class="l"><div class="t">Test Notification</div><div class="d">If nothing appears, check Windows Settings → System → Notifications</div></div>
+          <button class="r" type="button" id="testNotify"><span>Send Test Notification</span><svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg></button></div>
+      </div>
+      <p class="muted" style="font-size:12px">Closing or minimizing the window keeps the app in the tray. The background service keeps protecting the PC even when the app is closed or nobody is signed in.</p>
+    </div>
+  </section>
+
+  <!-- ================= DETAILS ================= -->
+  <section class="page" id="page-details">
+    <div class="cols">
+      <div>
+        <div class="sect-head"><h2>Live Values</h2></div>
+        <div class="panel scroll-x"><table id="detailValues"></table></div>
+      </div>
+      <div>
+        <div class="sect-head"><h2>Status Bits</h2></div>
+        <div class="panel"><table id="detailBits"></table></div>
+      </div>
+    </div>
+    <div class="sect-head" style="margin-top:28px"><h2>Device &amp; Connection</h2></div>
+    <div class="panel scroll-x"><table id="detailDevice"></table></div>
+  </section>
+
+  <footer>
+    Crown UPS Monitor <span id="version"></span> · open source, not affiliated with Crown Micro ·
+    Battery % is estimated from battery voltage (it drops under load and recovers at rest). This UPS does not report remaining runtime.
+  </footer>
+</main>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const TOKEN = window.CROWNUPS_TOKEN || null;
+const desktop = !!(window.chrome && window.chrome.webview);
+
+const FLAGS = { OL: 'On mains', OB: 'On battery', LB: 'Low battery', AVR: 'Voltage regulation', BYPASS: 'Bypass', CAL: 'Battery test', FAULT: 'UPS fault', SD: 'Shutdown active' };
+const BITS = [
+  ['b7', 'UtilityFail', 'Mains failed (running on battery)'], ['b6', 'BatteryLow', 'Battery low'], ['b5', 'AvrActive', 'Boost / buck (AVR) or bypass active'],
+  ['b4', 'UpsFailed', 'UPS failure'], ['b3', 'StandbyType', 'Line-interactive / offline type (0 = online)'], ['b2', 'TestInProgress', 'Battery test in progress'],
+  ['b1', 'ShutdownActive', 'UPS shutdown active'], ['b0', 'BeeperOn', 'Beeper active (on many units: alarm sounding)']
+];
+const CHARTS = [
+  { id: 'volt', title: 'Voltage', unit: 'V', dec: 0, pad: 5, series: [
+      { key: 'inputVoltage', name: 'Input (mains)', color: 'var(--s1)' },
+      { key: 'outputVoltage', name: 'Output (to PC)', color: 'var(--s2)' } ] },
+  { id: 'charge', title: 'Battery charge', unit: '%', dec: 0, fixed: [0, 100], series: [{ key: 'batteryCharge', name: 'Battery charge', color: 'var(--s1)' }] },
+  { id: 'battv', title: 'Battery voltage', unit: 'V', dec: 1, pad: 0.5, series: [{ key: 'batteryVoltage', name: 'Battery voltage', color: 'var(--s1)' }] },
+  { id: 'load', title: 'Load', unit: '%', dec: 0, fixed: [0, 100], series: [{ key: 'loadPercent', name: 'Load', color: 'var(--s1)' }] },
+  { id: 'freq', title: 'Mains frequency', unit: 'Hz', dec: 1, pad: 0.5, series: [{ key: 'frequency', name: 'Frequency', color: 'var(--s1)' }] },
+  { id: 'temp', title: 'UPS temperature', unit: '°C', dec: 0, pad: 2, series: [{ key: 'temperature', name: 'Temperature', color: 'var(--s1)' }] }
+];
+const BADGES = {
+  good: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#0aac23"/><path d="m7 12.5 3.2 3.2L17 9" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  warning: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#fbb315"/><path d="M13 5.5 7.5 13h4l-1 5.5 6-8h-4l1-5z" fill="#1c1c1c"/></svg>',
+  critical: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#dc3c3d"/><path d="M12 6.5v7M12 17h.01" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>',
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#338ced"/><path d="M12 11v6M12 7h.01" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>'
+};
+const EVENT_COLOR = {
+  power_cut: 'var(--warning)', power_restored: 'var(--good)', shutdown: 'var(--critical)', shutdown_cancelled: 'var(--good)',
+  low_battery: 'var(--critical)', overload: 'var(--serious)', overload_cleared: 'var(--good)', comm_lost: 'var(--serious)',
+  comm_restored: 'var(--good)', connected: 'var(--good)', command: 'var(--s1)', settings: 'var(--s1)', service: 'var(--ink-3)'
+};
+const EVENT_GROUP = { power_cut: 'power', power_restored: 'power', shutdown: 'power', shutdown_cancelled: 'power', low_battery: 'power', overload: 'power', overload_cleared: 'power',
+  comm_lost: 'connection', comm_restored: 'connection', connected: 'connection' };
+
+let page = 'dashboard', rangeMin = 60, eventFilter = 'all', settingsSection = 'grp-shutdown';
+let status = null, history = null, clockOffset = 0, settingsLoaded = null, lastEventId = -1, eventsCache = [];
+const hoverX = {};
+const num = (v) => (v === null || v === undefined || v === '') ? null : (Number.isFinite(+v) ? +v : null);
+const fmt = (v, dec) => v == null ? '–' : (+v).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+const timeStr = (ms, secs) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: secs ? '2-digit' : undefined });
+const dateTimeStr = (ms) => new Date(ms).toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const flagsOf = (s) => String(s || '').split(/\s+/).filter(Boolean);
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({ cache: 'no-store' }, opts || {}));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CrownUPS-Token': TOKEN || '' }, body: JSON.stringify(body) });
+
+/* ---------- navigation ---------- */
+const SUBNAV = {
+  dashboard: () => `<span class="label">Overview</span>`,
+  history: () => [[15, '15 Minutes'], [60, '1 Hour'], [360, '6 Hours'], [1440, '24 Hours']].map(([m, l]) => `<button data-min="${m}" aria-pressed="${m === rangeMin}">${l}</button>`).join(''),
+  events: () => [['all', 'All'], ['power', 'Power'], ['connection', 'Connection'], ['app', 'App']].map(([k, l]) => `<button data-filter="${k}" aria-pressed="${k === eventFilter}">${l}</button>`).join(''),
+  battery: () => `<span class="label">Health, age and load measurements</span>`,
+  settings: () => [['grp-shutdown', 'Shutdown'], ['grp-notifications', 'Notifications'], ['grp-connection', 'UPS & Connection'], ['grp-battery', 'Battery'], ['grp-data', 'Data']]
+      .concat(desktop ? [['grp-desktop', 'Desktop App']] : []).map(([k, l]) => `<button data-sect="${k}" aria-pressed="${k === settingsSection}">${l}</button>`).join(''),
+  details: () => `<span class="label">Values, status bits and raw replies</span>`
+};
+function renderSubnav() { $('subnav').innerHTML = SUBNAV[page](); }
+function showPage(name) {
+  page = name;
+  document.querySelectorAll('#mainnav button').forEach(b => b.setAttribute('aria-selected', b.dataset.page === name));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
+  renderSubnav();
+  window.scrollTo(0, 0);
+  if (name === 'history') refreshHistory();
+  if (name === 'settings' && !settingsLoaded) loadSettings();
+  if (name === 'details') renderDetails(true);
+  if (name === 'battery') refreshBattery();
+}
+$('mainnav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showPage(b.dataset.page); });
+document.querySelectorAll('[data-goto]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); showPage(el.dataset.goto); }));
+$('subnav').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.min) { rangeMin = +b.dataset.min; renderSubnav(); refreshHistory(); }
+  if (b.dataset.filter) { eventFilter = b.dataset.filter; renderSubnav(); renderEvents(); }
+  if (b.dataset.sect) { settingsSection = b.dataset.sect; renderSubnav(); const el = $(b.dataset.sect); window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 118, behavior: 'smooth' }); }
+});
+
+/* ---------- status ---------- */
+async function refreshStatus() {
+  try {
+    status = await api('/api/status');
+    clockOffset = status.serverTime - Date.now();
+    $('conn').className = 'conn ' + (status.connected ? 'live' : 'down');
+    $('connText').textContent = status.connected ? 'Live · ' + timeStr(status.reading.TimeMs, true) : 'UPS not connected';
+    $('upsName').textContent = status.settings ? status.settings.UpsName : 'Crown UPS Monitor';
+    $('upsTransport').textContent = status.transport || 'Not connected';
+    $('version').textContent = 'v' + status.version;
+    $('dryRunBanner').hidden = !status.dryRun;
+    if (status.lastEventId !== lastEventId) refreshEvents();
+  } catch (e) {
+    status = null;
+    $('conn').className = 'conn down';
+    $('connText').textContent = 'Service not running';
+  }
+  renderStatus(); renderTiles(); renderControls();
+  if (page === 'details') renderDetails();
+}
+
+function renderStatus() {
+  let kind = 'critical', title, sub = '', sdLabel = 'Automatic Shutdown', sdTitle = '–', sdSub = '', countdown = false;
+  const r = status && status.reading, sd = status && status.shutdown, s = status && status.settings;
+  if (!status) {
+    title = 'Service Not Running'; sub = 'Start "Crown UPS Monitor" in Windows Services, or reinstall the app.';
+  } else if (!r) {
+    title = 'UPS Not Connected'; sub = status.error || 'Check the USB cable.';
+    if (status.onBatterySince) sub += ' The power was out when the link dropped; the shutdown timer keeps running.';
+  } else if (r.OnBattery) {
+    const now = Date.now() + clockOffset, elapsed = status.onBatterySince ? Math.max(0, (now - status.onBatterySince) / 1000) : 0;
+    kind = r.BatteryLow ? 'critical' : 'warning';
+    title = r.BatteryLow ? 'Low Battery' : 'Running on Battery';
+    sub = `Power cut · on battery for ${Math.round(elapsed)} s`;
+  } else if (r.TestInProgress) {
+    kind = 'info'; title = 'Battery Test'; sub = 'The UPS is briefly running on its battery';
+  } else {
+    kind = 'good'; title = 'On Mains Power';
+    sub = r.InputVoltage != null ? `${fmt(r.InputVoltage, 0)} V · ${fmt(r.Frequency, 1)} Hz` : '';
+  }
+  if (status && sd) {
+    const now = Date.now() + clockOffset;
+    if (status.dryRun) { sdTitle = 'Test Mode'; sdSub = 'Windows will not be shut down'; }
+    else if (!sd.enabled) { sdTitle = 'Off'; sdSub = 'Turn it on below or in Settings'; if (kind === 'good') kind = 'warning'; }
+    else if (sd.issued) { sdLabel = 'Windows Turns Off In'; sdTitle = clock(sd.offAt ? Math.max(0, Math.ceil((sd.offAt - now) / 1000)) : 0); sdSub = 'Shutdown in progress'; countdown = true; }
+    else if (r && r.OnBattery && sd.dueAt) { sdLabel = 'Shutdown In'; sdTitle = clock(Math.max(0, Math.ceil((sd.dueAt - now) / 1000))); sdSub = 'Save your work now'; countdown = true; }
+    else {
+      sdTitle = s.ShutdownAfterSeconds > 0 ? `After ${s.ShutdownAfterSeconds} s on Battery` : (s.ShutdownAtBatteryPercent > 0 ? `At ${s.ShutdownAtBatteryPercent}% Battery` : 'At Low Battery');
+      const extra = [];
+      if (s.ShutdownAfterSeconds > 0 && s.ShutdownAtBatteryPercent > 0) extra.push(`or at ${s.ShutdownAtBatteryPercent}% battery`);
+      if (s.ShutdownOnLowBattery && (s.ShutdownAfterSeconds > 0 || s.ShutdownAtBatteryPercent > 0)) extra.push('or at low battery');
+      extra.push(`${s.ShutdownWarningSeconds} s warning`);
+      sdSub = extra.join(' · ');
+    }
+  }
+  $('statusPanel').className = 'panel status-panel ' + kind;
+  $('stBadge').innerHTML = BADGES[kind];
+  $('stTitle').textContent = title;
+  $('stSub').textContent = sub;
+  $('stFlags').innerHTML = r ? flagsOf(r.StatusText).map(f => `<span class="chip"><b>${esc(f)}</b>${esc(FLAGS[f] || '')}</span>`).join('') : '';
+  $('sdLabel').textContent = sdLabel;
+  $('sdTitle').textContent = sdTitle;
+  $('sdTitle').classList.toggle('countdown', countdown);
+  $('sdSub').textContent = sdSub;
+}
+
+function meter(pct, levels) {
+  if (pct == null) return '';
+  const p = Math.max(0, Math.min(100, pct));
+  const c = p >= levels[1] ? levels[2][2] : p >= levels[0] ? levels[2][1] : levels[2][0];
+  return `<div class="meter"><i style="width:${p}%;background:${c}"></i></div>`;
+}
+const tile = (label, value, unit, sub, extra) => `<div class="cell"><div class="lbl">${label}</div><div class="val">${value}${value !== '–' && unit ? `<span class="unit">${unit}</span>` : ''}</div>${extra || ''}<div class="sub">${esc(sub || '')}</div></div>`;
+
+function renderTiles() {
+  const r = (status && status.reading) || {};
+  const watts = status && status.settings ? status.settings.RatedWatts : 0;
+  const load = num(r.LoadPercent), charge = num(r.BatteryCharge), inV = num(r.InputVoltage);
+  $('tilesPower').innerHTML =
+    tile('Mains Input', fmt(inV, 0), 'V', inV === 0 ? 'No mains power' : 'Wall socket') +
+    tile('Output to PC', fmt(num(r.OutputVoltage), 0), 'V', 'What your PC receives') +
+    tile('Mains Frequency', fmt(num(r.Frequency), 1), 'Hz', 'Normally 50 or 60 Hz') +
+    tile('Load', fmt(load, 0), '%', load == null || !watts ? '' : `≈ ${Math.round(load * watts / 100)} W of ${watts} W`, meter(load, [60, 85, ['var(--good)', 'var(--warning)', 'var(--critical)']]));
+  $('tilesBattery').innerHTML =
+    tile('Battery Charge', fmt(charge, 0), '%', 'Estimated from voltage', meter(charge, [20, 50, ['var(--critical)', 'var(--warning)', 'var(--good)']])) +
+    tile('Battery Voltage', fmt(num(r.BatteryVoltage), 1), 'V', r.BatteryVoltageLow ? `Empty ${fmt(r.BatteryVoltageLow, 1)} V · full ${fmt(r.BatteryVoltageHigh, 1)} V` : '') +
+    tile('UPS Temperature', fmt(num(r.Temperature), 0), '°C', 'Inside the UPS') +
+    batteryTile();
+}
+
+function batteryTile() {
+  const b = status && status.battery;
+  if (!b) return tile('Battery Health', '–', '', '');
+  const color = { good: 'var(--good-text)', info: 'var(--ink)', warning: 'var(--warning)', critical: 'var(--critical-text)' }[b.severity] || 'var(--ink)';
+  const sub = (b.healthPercent != null ? `Score ${b.healthPercent}% · ` : '') + `replace by ${new Date(b.replaceBy + 'T00:00').toLocaleDateString([], { year: 'numeric', month: 'short' })}`;
+  return `<div class="cell" style="cursor:pointer" onclick="showPage('battery')"><div class="lbl">Battery Health</div><div class="val" style="color:${color}">${esc(b.label)}</div><div class="sub">${esc(sub)}</div></div>`;
+}
+
+function renderControls() {
+  const connected = status && status.connected;
+  document.querySelectorAll('[data-cmd]').forEach(b => b.disabled = !connected || !TOKEN);
+  const qs = $('quickShutdown');
+  const enabled = !!(status && status.settings && status.settings.ShutdownEnabled);
+  if (document.activeElement !== qs) qs.checked = enabled;
+  qs.disabled = !status || !TOKEN;
+  $('quickShutdownText').textContent = enabled ? 'Enabled' : 'Disabled';
+  if (!TOKEN && $('cmdResult').className === 'result') $('cmdResult').textContent = 'Open the Crown UPS Monitor app to use the controls.';
+}
+$('quickShutdown').addEventListener('change', async (e) => {
+  try { await post('/api/settings', { ShutdownEnabled: e.target.checked }); settingsLoaded = null; }
+  catch (err) { e.target.checked = !e.target.checked; $('cmdResult').className = 'result err'; $('cmdResult').textContent = 'Not saved: ' + err.message; }
+  refreshStatus();
+});
+document.querySelectorAll('[data-cmd]').forEach(btn => btn.addEventListener('click', async () => {
+  if (btn.dataset.confirm && !confirm(btn.dataset.confirm)) return;
+  const out = $('cmdResult');
+  out.className = 'result'; out.textContent = 'Sending…';
+  try { const j = await post('/api/command', { command: btn.dataset.cmd }); out.className = 'result ok'; out.textContent = j.message; }
+  catch (e) { out.className = 'result err'; out.textContent = 'Failed: ' + e.message; }
+  setTimeout(refreshStatus, 2500);
+}));
+
+/* ---------- details ---------- */
+const row = (label, value, unit) => `<tr><td>${esc(label)}</td><td class="num">${value == null || value === '' ? '–' : esc(value) + (unit ? ' ' + unit : '')}</td></tr>`;
+function renderDetails() {
+  const r = (status && status.reading) || {};
+  $('detailValues').innerHTML = '<tbody>' + [
+    row('Input voltage', r.InputVoltage, 'V'), row('Input voltage at last fault', r.InputFaultVoltage, 'V'), row('Output voltage', r.OutputVoltage, 'V'),
+    row('Load', r.LoadPercent, '%'), row('Frequency', r.Frequency, 'Hz'), row('Battery voltage', r.BatteryVoltage, 'V'),
+    row('Battery charge (estimated)', r.BatteryCharge, '%'), row('Battery empty / full voltage', r.BatteryVoltageLow ? `${r.BatteryVoltageLow} / ${r.BatteryVoltageHigh}` : null, 'V'),
+    row('Temperature', r.Temperature, '°C'), row('Status', r.StatusText), row('Last reading', r.TimeMs ? dateTimeStr(r.TimeMs) : null)
+  ].join('') + '</tbody>';
+  const bits = r.StatusBits || '--------';
+  $('detailBits').innerHTML = '<thead><tr><th>Bit</th><th>Meaning</th><th class="num">Value</th></tr></thead><tbody>' +
+    BITS.map(([b, k, label], i) => `<tr><td><code>${b}</code></td><td style="color:var(--ink)">${esc(label)}</td><td class="num">${r[k] === undefined ? '–' : (r[k] ? 'Yes' : 'No')} <code class="muted">${esc(bits[i] || '')}</code></td></tr>`).join('') + '</tbody>';
+  const s = status || {}, rt = s.rating || {}, inf = s.info || {};
+  $('detailDevice').innerHTML = '<tbody>' + [
+    row('Connection', s.transport), row('Firmware', inf.Firmware), row('Manufacturer (reported)', inf.Manufacturer), row('Model (reported)', inf.Model),
+    row('Rated voltage', rt.Voltage, 'V'), row('Rated current', rt.Current, 'A'), row('Nominal battery voltage', rt.BatteryVoltage, 'V'), row('Rated frequency', rt.Frequency, 'Hz'),
+    `<tr><td>Raw status reply (Q1)</td><td class="num"><code>${esc(r.Raw || '–')}</code></td></tr>`,
+    `<tr><td>Raw rating reply (F)</td><td class="num"><code>${esc(rt.Raw || '–')}</code></td></tr>`,
+    `<tr><td>Raw info reply (I)</td><td class="num"><code>${esc(inf.Raw || '–')}</code></td></tr>`,
+    row('App version', s.version)
+  ].join('') + '</tbody>';
+}
+
+/* ---------- events ---------- */
+async function refreshEvents() {
+  try {
+    const list = await api('/api/events?max=500');
+    eventsCache = list.slice().reverse();
+    lastEventId = list.length ? list[list.length - 1].Id : 0;
+  } catch (e) { return; }
+  renderEvents();
+}
+function renderEvents() {
+  const li = (e) => `<li><span class="ico" style="background:${EVENT_COLOR[e.Kind] || 'var(--ink-3)'}"></span><time>${esc(dateTimeStr(e.Time))}</time><span class="msg"><b>${esc(e.Title)}</b>${e.Message ? ' · ' + esc(e.Message) : ''}</span></li>`;
+  const empty = '<li><span></span><span></span><span class="msg">No events yet</span></li>';
+  $('recentEvents').innerHTML = eventsCache.slice(0, 8).map(li).join('') || empty;
+  const filtered = eventsCache.filter(e => eventFilter === 'all' || (EVENT_GROUP[e.Kind] || 'app') === eventFilter);
+  $('allEvents').innerHTML = filtered.map(li).join('') || empty;
+}
+
+/* ---------- charts ---------- */
+function niceTicks(min, max, count) {
+  const span = max - min || 1, raw = span / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw) || mag * 10;
+  const ticks = [];
+  for (let t = Math.ceil(min / step) * step; t <= max + step * 1e-6; t += step) ticks.push(+t.toFixed(6));
+  return ticks;
+}
+const isOB = (s) => /^OB/.test(s || '');
+
+function buildChart(cfg) {
+  const el = document.createElement('div');
+  el.className = 'chart';
+  el.innerHTML = `<div class="chart-head"><span class="chart-title">${cfg.title} <span>(${cfg.unit})</span></span>
+    ${cfg.series.length > 1 ? `<span class="legend">${cfg.series.map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join('')}</span>` : ''}</div>
+    <svg role="img" aria-label="${cfg.title} over time"></svg><div class="tip"></div>`;
+  $('charts').appendChild(el);
+  cfg.el = el;
+  const svg = el.querySelector('svg');
+  svg.addEventListener('pointermove', (e) => { const r = svg.getBoundingClientRect(); hoverX[cfg.id] = e.clientX - r.left; drawHover(cfg); });
+  svg.addEventListener('pointerleave', () => { delete hoverX[cfg.id]; drawHover(cfg); });
+}
+
+function drawChart(cfg) {
+  const svg = cfg.el.querySelector('svg');
+  if (!svg.clientWidth) return;
+  const W = svg.clientWidth, H = 200, L = 40, R = 52, T = 10, B = 22, iw = W - L - R, ih = H - T - B;
+  const h = history;
+  if (!h || !h.time.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">Collecting data…</text>`; cfg.geo = null; return; }
+  const now = Date.now() + clockOffset, x0 = now - rangeMin * 60000, x1 = now;
+  const vals = cfg.series.flatMap(s => h[s.key].filter((v, i) => v != null && h.time[i] >= x0));
+  let y0, y1;
+  if (cfg.fixed) [y0, y1] = cfg.fixed;
+  else if (!vals.length) { y0 = 0; y1 = 1; }
+  else { y0 = Math.min(...vals) - cfg.pad; y1 = Math.max(...vals) + cfg.pad; if (y0 < 0 && Math.min(...vals) >= 0) y0 = 0; }
+  const ticks = niceTicks(y0, y1, 4);
+  if (!cfg.fixed) { y0 = Math.min(y0, ticks[0]); y1 = Math.max(y1, ticks[ticks.length - 1]); }
+  const X = (t) => L + (t - x0) / (x1 - x0) * iw, Y = (v) => T + (1 - (v - y0) / (y1 - y0)) * ih;
+  const gapMs = Math.max(3 * (h.bucketSeconds || 2) * 1000, 20000);
+  let s = '';
+  for (let i = 0; i < h.time.length; i++) {
+    if (!isOB(h.status[i])) continue;
+    let j = i; while (j + 1 < h.time.length && isOB(h.status[j + 1])) j++;
+    const a = Math.max(x0, i > 0 ? h.time[i - 1] : h.time[i]), b = Math.min(x1, h.time[j]);
+    if (b > x0) s += `<rect x="${X(a)}" y="${T}" width="${Math.max(2, X(b) - X(a))}" height="${ih}" style="fill:var(--ob-band)"/>`;
+    i = j;
+  }
+  for (const t of ticks) {
+    if (t < y0 - 1e-9 || t > y1 + 1e-9) continue;
+    s += `<line x1="${L}" x2="${L + iw}" y1="${Y(t)}" y2="${Y(t)}" style="stroke:var(--grid)" stroke-width="1"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${fmt(t, Number.isInteger(t) ? 0 : 1)}</text>`;
+  }
+  s += `<line x1="${L}" x2="${L + iw}" y1="${T + ih}" y2="${T + ih}" style="stroke:var(--axis)" stroke-width="1"/>`;
+  const step = (rangeMin <= 15 ? 5 : rangeMin <= 60 ? 15 : rangeMin <= 360 ? 60 : 240) * 60000;
+  for (let t = Math.ceil(x0 / step) * step; t <= x1; t += step) s += `<text x="${X(t)}" y="${H - 4}" text-anchor="middle">${timeStr(t)}</text>`;
+  const ends = [];
+  for (const ser of cfg.series) {
+    let d = '', prevT = null, lastI = -1;
+    for (let i = 0; i < h.time.length; i++) {
+      const v = h[ser.key][i];
+      if (h.time[i] < x0 || v == null) { prevT = null; continue; }
+      d += `${prevT == null || h.time[i] - prevT > gapMs ? 'M' : 'L'}${X(h.time[i]).toFixed(1)},${Y(Math.max(y0, Math.min(y1, v))).toFixed(1)}`;
+      prevT = h.time[i]; lastI = i;
+    }
+    s += `<path d="${d}" fill="none" style="stroke:${ser.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (lastI >= 0) {
+      const ex = X(h.time[lastI]), ey = Y(Math.max(y0, Math.min(y1, h[ser.key][lastI])));
+      s += `<circle cx="${ex}" cy="${ey}" r="4" style="fill:${ser.color};stroke:var(--panel)" stroke-width="2"/>`;
+      ends.push({ x: ex, y: ey, v: h[ser.key][lastI] });
+    }
+  }
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - (ends[i - 1].ly || ends[i - 1].y) < 13) ends[i].ly = (ends[i - 1].ly || ends[i - 1].y) + 13;
+  for (const e of ends) s += `<text class="end-label" x="${e.x + 8}" y="${(e.ly || e.y) + 4}">${fmt(e.v, cfg.dec)}</text>`;
+  s += `<g class="hover"></g><rect x="${L}" y="${T}" width="${iw}" height="${ih}" fill="transparent"/>`;
+  svg.innerHTML = s;
+  cfg.geo = { X, Y, L, iw, T, ih, x0, x1, y0, y1 };
+  drawHover(cfg);
+}
+
+function drawHover(cfg) {
+  const g = cfg.el.querySelector('g.hover'), tip = cfg.el.querySelector('.tip');
+  if (!g) return;
+  const px = hoverX[cfg.id];
+  if (px == null || !cfg.geo || !history) { g.innerHTML = ''; tip.style.display = 'none'; return; }
+  const { X, Y, L, iw, T, ih, x0, x1, y0, y1 } = cfg.geo, h = history;
+  const tAt = x0 + (Math.min(Math.max(px, L), L + iw) - L) / iw * (x1 - x0);
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < h.time.length; i++) { if (h.time[i] < x0) continue; const d = Math.abs(h.time[i] - tAt); if (d < bd) { bd = d; best = i; } }
+  if (best < 0) { g.innerHTML = ''; tip.style.display = 'none'; return; }
+  const x = X(h.time[best]);
+  let s = `<line x1="${x}" x2="${x}" y1="${T}" y2="${T + ih}" style="stroke:var(--axis)" stroke-width="1"/>`, rows = '';
+  for (const ser of cfg.series) {
+    const v = h[ser.key][best];
+    if (v != null) s += `<circle cx="${x}" cy="${Y(Math.max(y0, Math.min(y1, v)))}" r="4" style="fill:${ser.color};stroke:var(--panel)" stroke-width="2"/>`;
+    rows += `<div class="row"><i style="background:${ser.color}"></i>${ser.name}: <b>${fmt(v, cfg.dec)} ${cfg.unit}</b></div>`;
+  }
+  g.innerHTML = s;
+  const avg = (h.bucketSeconds || 2) > 10 ? ` · ${Math.max(1, Math.round(h.bucketSeconds / 60))}-min average` : '';
+  tip.innerHTML = `<div class="t">${timeStr(h.time[best], true)}${avg}${isOB(h.status[best]) ? ' · on battery' : ''}</div>${rows}`;
+  tip.style.display = 'block';
+  tip.style.left = Math.min(Math.max(0, x + 12), cfg.el.clientWidth - tip.offsetWidth) + 'px';
+  tip.style.top = '34px';
+}
+
+function renderRecentTable() {
+  if (!history) return;
+  const h = history, n = h.time.length;
+  let html = '<table><thead><tr><th>Time</th><th>Status</th><th class="num">Input V</th><th class="num">Output V</th><th class="num">Hz</th><th class="num">Battery %</th><th class="num">Battery V</th><th class="num">Load %</th><th class="num">°C</th></tr></thead><tbody>';
+  for (let i = n - 1; i >= Math.max(0, n - 30); i--) {
+    html += `<tr><td>${timeStr(h.time[i], true)}</td><td>${esc(h.status[i])}</td><td class="num">${fmt(h.inputVoltage[i], 0)}</td><td class="num">${fmt(h.outputVoltage[i], 0)}</td><td class="num">${fmt(h.frequency[i], 1)}</td><td class="num">${fmt(h.batteryCharge[i], 0)}</td><td class="num">${fmt(h.batteryVoltage[i], 1)}</td><td class="num">${fmt(h.loadPercent[i], 0)}</td><td class="num">${fmt(h.temperature[i], 0)}</td></tr>`;
+  }
+  $('recentTable').innerHTML = html + '</tbody></table>';
+}
+
+async function refreshHistory() {
+  if (page !== 'history') return;
+  try { history = await api('/api/history?minutes=' + rangeMin); } catch (e) { history = null; }
+  CHARTS.forEach(drawChart);
+  renderRecentTable();
+}
+
+/* ---------- settings ---------- */
+const SETTING_KEYS = ['ShutdownEnabled', 'ShutdownAfterSeconds', 'ShutdownAtBatteryPercent', 'ShutdownOnLowBattery', 'ShutdownAction', 'ShutdownWarningSeconds',
+  'NotifyPowerEvents', 'NotifyConnectionEvents', 'OverloadPercent', 'UpsName', 'RatedWatts', 'Connection', 'SerialPort', 'UsbDeviceIds', 'PollSeconds', 'HistoryDays',
+  'BatteryInstalledDate', 'BatteryExpectedLifeYears', 'BatteryAutoTestDays'];
+
+async function loadSettings() {
+  try {
+    const [s, ports, usb] = await Promise.all([api('/api/settings'), api('/api/serial-ports').catch(() => []), api('/api/usb-devices').catch(() => [])]);
+    settingsLoaded = s;
+    const opts = [...new Set([...(ports || []), s.SerialPort].filter(Boolean))];
+    $('SerialPort').innerHTML = opts.length ? opts.map(p => `<option>${esc(p)}</option>`).join('') : '<option value="">No COM ports found</option>';
+    const ups = (usb || []).filter(d => /MEC|UPS/i.test(d.product || '') || d.id === '0001:0000');
+    $('usbHelp').textContent = '0001:0000 is the Megatec MEC0003 chip used by Crown UPSes' + (ups.length ? ' · Found now: ' + ups.map(d => `${d.id} ${d.product || ''}`).join(', ') : '');
+    fillSettings(s);
+  } catch (e) { $('saveResult').className = 'msg err'; $('saveResult').textContent = 'Could not load settings: ' + e.message; }
+  const ro = !TOKEN;
+  $('readOnlyBanner').hidden = !ro;
+  $('settingsForm').querySelectorAll('input,select,button').forEach(el => el.disabled = ro);
+}
+function fillSettings(s) {
+  for (const k of SETTING_KEYS) { const el = $(k); if (!el) continue; if (el.type === 'checkbox') el.checked = !!s[k]; else el.value = s[k] ?? ''; }
+  updateConnFields();
+}
+function updateConnFields() { const serial = $('Connection').value === 'serial'; $('serialField').style.display = serial ? '' : 'none'; $('usbField').style.display = serial ? 'none' : ''; }
+$('Connection').addEventListener('change', updateConnFields);
+$('resetBtn').addEventListener('click', () => { if (settingsLoaded) fillSettings(settingsLoaded); $('saveResult').textContent = ''; });
+$('settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const body = {};
+  for (const k of SETTING_KEYS) { const el = $(k); if (!el) continue; body[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; }
+  const out = $('saveResult');
+  out.className = 'msg'; out.textContent = 'Saving…';
+  try {
+    const j = await post('/api/settings', body);
+    settingsLoaded = j.settings; fillSettings(j.settings);
+    out.className = 'msg ok'; out.textContent = j.changed.length ? 'Saved.' : 'No changes.';
+    refreshStatus();
+  } catch (err) { out.className = 'msg err'; out.textContent = 'Not saved: ' + err.message; }
+});
+
+/* ---------- battery health ---------- */
+let battery = null;
+const dateStr = (ms) => new Date(ms).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+function humanAge(days) {
+  if (days < 1) return 'Less than a day';
+  if (days < 60) return `${Math.floor(days)} days`;
+  const months = Math.floor(days / 30.44);
+  return months < 24 ? `${months} months` : `${(days / 365.25).toFixed(1)} years`;
+}
+function humanDuration(sec) {
+  if (sec < 60) return `${Math.round(sec)} s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)} min ${Math.round(sec % 60)} s`;
+  return `${(sec / 3600).toFixed(1)} h`;
+}
+async function refreshBattery() {
+  if (page !== 'battery') return;
+  try { battery = await api('/api/battery'); } catch (e) { return; }
+  const b = battery;
+  const kind = { good: 'good', info: 'info', warning: 'warning', critical: 'critical' }[b.Severity] || 'info';
+  $('bhPanel').className = 'panel status-panel ' + kind;
+  $('bhBadge').innerHTML = BADGES[kind];
+  $('bhVerdict').textContent = b.Label;
+  $('bhVerdict').style.color = kind === 'good' ? 'var(--good-text)' : kind === 'warning' ? 'var(--warning)' : kind === 'critical' ? 'var(--critical-text)' : 'var(--ink)';
+  $('bhVerdictSub').textContent = b.Measurements.length ? `${b.Measurements.length} measurement${b.Measurements.length > 1 ? 's' : ''} for this battery` : 'No measurements yet';
+  $('bhScore').textContent = b.HealthPercent != null ? b.HealthPercent + '%' : '–';
+  $('bhReasons').textContent = b.Reasons.join(' ');
+  $('bhInstalled').textContent = `Installed ${dateStr(new Date(b.InstalledDate + 'T00:00').getTime())} · expected life ${b.ExpectedLifeYears} years`;
+  $('bhAge').textContent = `${humanAge(b.AgeDays)} (${Math.round(b.LifeUsedPercent)}% of expected life)`;
+  const used = b.LifeUsedPercent;
+  $('bhAgeBar').style.width = Math.max(1, used) + '%';
+  $('bhAgeBar').style.background = used >= 100 ? 'var(--critical)' : used >= 85 ? 'var(--warning)' : 'var(--good)';
+  $('bhReplaceBy').textContent = dateStr(new Date(b.ReplaceBy + 'T00:00').getTime());
+  $('bhSince').textContent = `Since ${dateStr(b.StatsSince)} · time on battery ${humanDuration(b.OnBatterySeconds)}`;
+  $('bhOutages').textContent = b.OutageCount;
+  $('bhLastTest').textContent = b.LastTestTime ? dateTimeStr(b.LastTestTime) : 'Never';
+  $('bhNextTest').textContent = b.AutoTestDays <= 0 ? 'Off' : b.NextAutoTest ? (b.NextAutoTest < Date.now() ? 'Due now (waits for a full battery, 10:00–20:00)' : dateTimeStr(b.NextAutoTest)) : '–';
+  $('bhTable').innerHTML = '<thead><tr><th>Date</th><th>Type</th><th class="num">Load</th><th class="num">Charging voltage</th><th class="num">Lowest on battery</th><th class="num">Drop</th><th class="num">Health</th></tr></thead><tbody>' +
+    (b.Measurements.map(m => `<tr><td>${esc(dateTimeStr(m.Time))}</td><td style="color:var(--ink)">${m.Source === 'test' ? 'Battery test' : 'Power cut'}</td><td class="num">${fmt(m.LoadPercent, 0)} %</td>` +
+      `<td class="num">${fmt(m.RestVoltage, 1)} V</td><td class="num">${fmt(m.LoadedVoltage, 1)} V</td><td class="num">${fmt(m.Drop, 2)} V</td>` +
+      `<td class="num" style="color:${m.Failed ? 'var(--critical-text)' : 'var(--ink)'}">${m.Failed ? 'Failed' : (m.HealthPercent != null ? m.HealthPercent + ' %' : '–')}</td></tr>`).join('')
+     || '<tr><td colspan="7">No measurements yet. Run a battery test to take the first one.</td></tr>') + '</tbody>';
+  drawBatteryChart();
+  const ro = !TOKEN || !(status && status.connected);
+  $('bhTest').disabled = ro; $('bhReplaced').disabled = !TOKEN;
+}
+function drawBatteryChart() {
+  const svg = $('bhChart').querySelector('svg');
+  if (!svg.clientWidth || !battery) return;
+  const pts = battery.Measurements.filter(m => m.HealthPercent != null || m.Failed).slice().reverse();
+  const W = svg.clientWidth, H = 200, L = 40, R = 20, T = 10, B = 22, iw = W - L - R, ih = H - T - B;
+  if (!pts.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">No measurements yet</text>`; return; }
+  const t0 = Math.min(pts[0].Time, Date.now() - 7 * 86400000), t1 = Date.now();
+  const X = (t) => L + (t - t0) / (t1 - t0) * iw, Y = (v) => T + (1 - v / 100) * ih;
+  let s = '';
+  for (const v of [0, 25, 50, 75, 100]) s += `<line x1="${L}" x2="${L + iw}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--grid)" stroke-width="1"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+  for (const [v, label] of [[80, 'Good'], [60, 'Replace soon']]) s += `<line x1="${L}" x2="${L + iw}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--axis)" stroke-width="1"/><text x="${L + iw}" y="${Y(v) - 4}" text-anchor="end">${label}</text>`;
+  const span = t1 - t0, tickEvery = span > 120 * 86400000 ? 30 * 86400000 : span > 30 * 86400000 ? 7 * 86400000 : 86400000 * Math.max(1, Math.round(span / 86400000 / 6));
+  for (let t = Math.ceil(t0 / tickEvery) * tickEvery; t <= t1; t += tickEvery) s += `<text x="${X(t)}" y="${H - 4}" text-anchor="middle">${new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' })}</text>`;
+  for (const src of ['test', 'outage']) {
+    const series = pts.filter(p => p.Source === src);
+    const color = src === 'test' ? 'var(--s1)' : 'var(--s2)';
+    if (series.length > 1) s += `<path d="${series.map((p, i) => `${i ? 'L' : 'M'}${X(p.Time).toFixed(1)},${Y(p.Failed ? 0 : p.HealthPercent).toFixed(1)}`).join('')}" fill="none" style="stroke:${color}" stroke-width="2" stroke-linejoin="round"/>`;
+    for (const p of series) s += `<circle cx="${X(p.Time)}" cy="${Y(p.Failed ? 0 : p.HealthPercent)}" r="4.5" style="fill:${p.Failed ? 'var(--critical)' : color};stroke:var(--panel)" stroke-width="2"><title>${dateTimeStr(p.Time)}: ${p.Failed ? 'failed' : p.HealthPercent + '%'}</title></circle>`;
+  }
+  svg.innerHTML = s;
+}
+$('bhTest').addEventListener('click', async () => {
+  if (!confirm('Run a quick battery test? The UPS switches to battery for about 10 seconds and the result is added to Battery Health.')) return;
+  $('bhReasons').textContent = 'Battery test running… the result appears here in about 15 seconds.';
+  try { await post('/api/command', { command: 'test.quick' }); } catch (e) { $('bhReasons').textContent = 'Failed: ' + e.message; return; }
+  setTimeout(refreshBattery, 16000);
+});
+$('bhReplaced').addEventListener('click', async () => {
+  if (!confirm("Mark the battery as replaced today? Health tracking starts fresh for the new battery (old measurements are kept but no longer used).")) return;
+  const today = new Date(); const d = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  try { await post('/api/settings', { BatteryInstalledDate: d }); settingsLoaded = null; refreshBattery(); refreshStatus(); }
+  catch (e) { $('bhReasons').textContent = 'Not saved: ' + e.message; }
+});
+setInterval(refreshBattery, 10000);
+window.addEventListener('resize', () => { if (page === 'battery') drawBatteryChart(); });
+
+/* ---------- desktop bridge (only inside the Crown UPS Monitor app) ---------- */
+if (desktop) {
+  $('grp-desktop').hidden = false;
+  window.chrome.webview.addEventListener('message', (e) => {
+    const m = e.data || {};
+    if (m.type === 'prefs') $('StartWithWindows').checked = !!m.startWithWindows;
+    if (m.type === 'showTab') showPage(m.tab);
+  });
+  window.chrome.webview.postMessage({ type: 'getPrefs' });
+  $('StartWithWindows').addEventListener('change', (e) => window.chrome.webview.postMessage({ type: 'setStartWithWindows', enabled: e.target.checked }));
+  $('testNotify').addEventListener('click', () => window.chrome.webview.postMessage({ type: 'testNotification' }));
+}
+
+/* ---------- start ---------- */
+CHARTS.forEach(buildChart);
+let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (page === 'history') CHARTS.forEach(drawChart); }, 150); });
+renderSubnav();
+if (location.hash === '#settings') showPage('settings');
+refreshStatus(); refreshEvents();
+setInterval(refreshStatus, 2000);
+setInterval(refreshHistory, 5000);
+setInterval(renderStatus, 1000);
+</script>
+</body>
+</html>
