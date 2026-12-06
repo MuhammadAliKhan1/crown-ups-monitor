@@ -1,0 +1,70 @@
+name: UPS compatibility report
+description: Tell us whether Crown UPS Monitor works with your UPS (working or not, both help!)
+title: "Compatibility: <brand model>"
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Most of this is on the app's **UPS Details** tab. If you're comfortable with GitHub, you can also add your UPS
+        to [docs/COMPATIBILITY.md](https://github.com/MuhammadAliKhan1/crown-ups-monitor/blob/main/docs/COMPATIBILITY.md) with a pull request.
+  - type: input
+    id: model
+    attributes:
+      label: UPS brand and model
+      placeholder: Crown Micro CMUS-1200-M
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works fully
+        - Works partly (describe below)
+        - Does not work
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options: [USB, RS-232 serial]
+    validations:
+      required: true
+  - type: input
+    id: usbid
+    attributes:
+      label: USB ID (VID:PID) and product name
+      description: Settings → UPS & Connection → "Found now", or Device Manager → Hardware IDs
+      placeholder: 0001:0000 MEC0003
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware (UPS Details tab)
+      placeholder: V3.8
+  - type: textarea
+    id: raw
+    attributes:
+      label: Raw replies (UPS Details tab)
+      description: The Q1, F and I lines
+      render: text
+  - type: checkboxes
+    id: tested
+    attributes:
+      label: What did you test?
+      options:
+        - label: Live readings on the dashboard
+        - label: Quick battery test (10 s)
+        - label: Real power cut → Windows shut down automatically
+        - label: Battery health measurement appeared
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and app version
+      placeholder: Windows 11 24H2, Crown UPS Monitor 1.1.3
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything odd, or what didn't work. Paste lines from C:\ProgramData\CrownUPS\logs\service.log if relevant.

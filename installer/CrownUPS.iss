@@ -19,6 +19,7 @@ AppVerName={#AppName} {#AppVersion}
 AppPublisher=Crown UPS Monitor contributors
 AppComments=Open-source monitor and automatic shutdown for Crown (Megatec protocol) UPSes. Not affiliated with Crown Micro.
 DefaultDirName={autopf}\Crown UPS Monitor
+DefaultGroupName=Crown UPS Monitor
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -45,8 +46,13 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; 1.0.x - 1.1.2 placed the shortcut at the top of the Start menu; it now lives in a folder with the uninstaller.
+Type: files; Name: "{autoprograms}\{#AppName}.lnk"
+
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]

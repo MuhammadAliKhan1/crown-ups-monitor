@@ -952,7 +952,7 @@ if (desktop) {
 CHARTS.forEach(buildChart);
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (page === 'history') CHARTS.forEach(drawChart); }, 150); });
 renderSubnav();
-if (location.hash === '#settings') showPage('settings');
+{ const h = location.hash.slice(1); if (h && $('page-' + h)) showPage(h); }
 refreshStatus(); refreshEvents();
 setInterval(refreshStatus, 2000);
 setInterval(refreshHistory, 5000);

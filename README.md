@@ -1,125 +1,221 @@
+<div align="center">
+
+<img src="assets/logo.png" width="104" alt="Crown UPS Monitor logo">
+
 # Crown UPS Monitor
 
-Open-source monitoring and **automatic safe shutdown** for Crown UPSes on Windows: a desktop dashboard that lives in
-the system tray, plus a background service that shuts Windows down cleanly during a power cut.
+**Automatic safe shutdown, a live dashboard and battery health tracking for Crown UPSes on Windows.**<br>
+No drivers. No NUT. No old CD software.
 
-Built for the **Crown Micro CMUS-1200-M** (1200 VA / 720 W, line-interactive) and should work with other UPSes that
-speak the **Megatec (Q1) protocol** through a Megatec USB chip (USB ID `0001:0000`, product name `MEC0003`) or an RS-232 cable.
+[![Build](https://github.com/MuhammadAliKhan1/crown-ups-monitor/actions/workflows/build.yml/badge.svg)](https://github.com/MuhammadAliKhan1/crown-ups-monitor/actions/workflows/build.yml)
+[![CodeQL](https://github.com/MuhammadAliKhan1/crown-ups-monitor/actions/workflows/codeql.yml/badge.svg)](https://github.com/MuhammadAliKhan1/crown-ups-monitor/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/MuhammadAliKhan1/crown-ups-monitor/badge)](https://scorecard.dev/viewer/?uri=github.com/MuhammadAliKhan1/crown-ups-monitor)
+[![Latest release](https://img.shields.io/github/v/release/MuhammadAliKhan1/crown-ups-monitor?logo=github&color=e0182d)](https://github.com/MuhammadAliKhan1/crown-ups-monitor/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/MuhammadAliKhan1/crown-ups-monitor/total?color=338ced)](https://github.com/MuhammadAliKhan1/crown-ups-monitor/releases)
+<br>
+[![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)](#-install)
+[![.NET Framework 4.8](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/download/dotnet-framework/net48)
+[![Installer size](https://img.shields.io/badge/installer-2.2%20MB-555)](https://github.com/MuhammadAliKhan1/crown-ups-monitor/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/MuhammadAliKhan1/crown-ups-monitor?color=0aac23)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-0aac23)](CONTRIBUTING.md)
 
-> Not affiliated with or endorsed by Crown Micro. "Crown" is used only to describe compatible hardware.
+<br>
 
-## Why
+[![Download for Windows](https://img.shields.io/badge/Download%20for%20Windows-e0182d?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/MuhammadAliKhan1/crown-ups-monitor/releases/latest)
 
-The UPS ships with monitoring software on a CD that only supports up to Windows 10. Plug in its USB cable on Windows 11
-and nothing happens: the UPS shows up as a generic HID device, not as a battery, so Windows can't shut down on its own.
-This app talks to the UPS directly using Windows' built-in HID driver. You don't need any extra driver or NUT.
+[Features](#-features) · [Install](#-install) · [Compatibility](#-compatibility) · [How it works](#-how-it-works) · [Security](#-security) · [Build](#-build-from-source)
 
-## Features
+<br>
 
-- **Automatic shutdown** after a set time on battery (default 60 s), at a battery %, or when the UPS reports low battery.
-  It also works when nobody is signed in, and cancels itself if the power returns during the warning.
-- **Dashboard**: live mains/output voltage, frequency, load (% and watts), battery voltage and estimated charge,
-  temperature, and status flags, plus 24-hour charts with power cuts shaded.
-- **Battery health**: measures how far the battery voltage drops under load during every battery test and power cut,
-  compares it with the battery's first measurements, and combines that with the battery's age. The result is a health score with
-  Good / Fair / Replace soon / Replace now, a "replace by" date, and an optional automatic 10-second test every 30 days.
-- **Tray icon** that shows the state at a glance (green: mains, amber: on battery, red: problem) with a battery level.
-- **Windows notifications** for power cut, power restored, shutdown, low battery, high load, UPS disconnected.
-- **Event log** and **daily CSV history** (kept 30 days by default) in `C:\ProgramData\CrownUPS`.
-- **Safe controls**: mute/unmute the alarm, 10-second battery test. Commands that could cut power to the PC are not exposed.
-- **Settings** in the app: timers, action (shut down / hibernate), warning time, notifications, USB or serial connection, rated watts.
-- Small (about 2 MB). Uses .NET Framework 4.8, which is already part of Windows 10/11 and updated by Windows Update.
+<img src="docs/images/dashboard.png" alt="Crown UPS Monitor dashboard" width="920">
 
-## Install
+</div>
 
-1. Download `CrownUPS-Setup-x.y.z.exe` from [Releases](../../releases) and run it (it asks for administrator rights to install the service).
-2. Connect the UPS's USB cable. The tray icon turns green within a few seconds.
-3. Open the app from the tray icon to see the dashboard or change settings.
+> [!NOTE]
+> Community project. Not affiliated with or endorsed by Crown Micro. "Crown" only describes compatible hardware.
 
-Requirements: Windows 10 (1809 or later) or Windows 11, 64-bit. The dashboard window uses the Microsoft Edge WebView2
-Runtime, which is included with Windows 11. UPS protection works even without it.
+## 💡 Why
 
-**Test it once:** save your work, then unplug the UPS from the wall. The tray shows a countdown, and Windows shuts down
-after the configured time plus the warning. Plug the UPS back in and start the PC.
+Crown's UPS monitoring software came on a CD and only supports up to Windows 10. Plug the USB cable into a Windows 11 PC
+and *nothing happens*: the UPS shows up as a generic HID device, not a battery, so Windows can't shut down by itself.
+When the power goes out, the PC runs until the battery dies and then loses power with your work still open.
 
-## How it works
+Crown UPS Monitor talks to the UPS's USB chip directly through Windows' **built-in** HID driver. When the power has been out
+for the time you choose, it **shuts Windows down cleanly** and cancels if the power comes back first.
 
+## ✨ Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**🔌 Automatic safe shutdown**<br>
+After *N* seconds on battery, at a battery %, or when the UPS reports low battery. Runs as a Windows service, so it also works at
+the login screen. Gives an on-screen warning and cancels itself if power returns.
+
+</td>
+<td width="50%" valign="top">
+
+**📊 Live dashboard**<br>
+Mains and output voltage, frequency, load in % and watts, battery voltage and charge, temperature and status flags, updated every 2 seconds.
+24-hour charts with power cuts shaded.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**🔋 Battery health**<br>
+Measures how far the battery voltage drops under load during every test and power cut, and tracks it against the battery's first measurements and its age.
+Tells you when to **replace the battery**, with an optional automatic test every 30 days.
+
+</td>
+<td valign="top">
+
+**🔔 Tray app & notifications**<br>
+Starts minimized in the system tray. The icon shows green, amber or red with the battery level. Windows notifications for power cut,
+power restored, shutdown, low battery, high load, battery health and UPS disconnected.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**📝 Events & history**<br>
+Every power event in an event log, plus daily CSV files (kept 30 days by default) you can open in Excel.
+
+</td>
+<td valign="top">
+
+**🛡️ Safe by design**<br>
+Only three harmless UPS commands exist: alarm toggle, 10-second test and cancel test. Local-only API, token-protected changes,
+scanned by CodeQL. See [Security](#-security).
+
+</td>
+</tr>
+</table>
+
+<details>
+<summary><b>📸 More screenshots</b></summary>
+<br>
+
+| History (with a real power cut) | Battery health |
+|---|---|
+| <img src="docs/images/history.png" alt="History charts"> | <img src="docs/images/battery.png" alt="Battery health"> |
+
+</details>
+
+## ⬇️ Install
+
+1. Download **`CrownUPS-Setup-x.y.z.exe`** from the [latest release](https://github.com/MuhammadAliKhan1/crown-ups-monitor/releases/latest) and run it. It asks for admin rights to install the background service.
+2. Connect the UPS's USB cable. The tray icon turns **green** within a few seconds.
+3. Click the tray icon to open the dashboard. Defaults: shut down after **60 s** on battery, with a **10 s** warning.
+
+> [!TIP]
+> **Test it once:** save your work and unplug the UPS from the wall. The dashboard counts down, and Windows shuts down. Plug the UPS back in and start the PC.
+
+> [!IMPORTANT]
+> The installer isn't code-signed yet, so SmartScreen may say "Windows protected your PC". Click **More info → Run anyway**,
+> or first [verify the download](SECURITY.md#verifying-a-download).
+
+**Requirements:** Windows 10 1809+ or Windows 11, 64-bit. The dashboard window uses Microsoft Edge WebView2, which comes with Windows 11.
+
+| | How |
+|---|---|
+| **Upgrade** | Run the newer installer. Settings, history and battery data are kept. |
+| **Uninstall** | *Settings → Apps → Installed apps → Crown UPS Monitor*, or *Start menu → Crown UPS Monitor → Uninstall*. You can keep or delete your history. |
+| **Silent** | `CrownUPS-Setup-x.y.z.exe /VERYSILENT` · uninstall: `"C:\Program Files\Crown UPS Monitor\unins000.exe" /VERYSILENT` |
+
+## ✅ Compatibility
+
+| UPS | Connection | Status |
+|---|---|---|
+| Crown Micro **CMUS-1200-M** (1200 VA / 720 W) | USB `0001:0000` (MEC0003) | ✅ Fully tested, including a real power cut |
+| Other UPSes with USB ID `0001:0000` / Megatec MEC0003 chip | USB | 🟡 Likely, not yet confirmed |
+| Megatec / Q1 protocol UPSes | RS-232 serial | 🟡 Likely, not yet confirmed |
+| UPSes Windows already shows as "HID UPS Battery" (APC, CyberPower, Eaton…) | USB | ❌ Use Windows Power Options |
+
+**Tried it on another UPS? 🙌** Add it to [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) with a pull request ([how](CONTRIBUTING.md#adding-a-ups-to-the-compatibility-list)),
+or open a [compatibility report](https://github.com/MuhammadAliKhan1/crown-ups-monitor/issues/new?template=compatibility-report.yml). Reports that it *didn't* work help too.
+
+## ⚙️ How it works
+
+```mermaid
+flowchart LR
+    UPS["UPS<br/>MEC0003 USB chip"] -- "USB HID<br/>(in-box driver)" --> SVC
+    subgraph PC["Your Windows PC"]
+        SVC["CrownUpsService.exe<br/>Windows service"] -- "localhost:47815<br/>+ token" --> TRAY["CrownUPS.exe<br/>tray app + dashboard"]
+        SVC -- "shutdown.exe" --> WIN["Windows<br/>safe shutdown"]
+        SVC --> DATA[("ProgramData\CrownUPS<br/>settings · events · history · battery")]
+    end
 ```
- UPS ──USB (HID, no driver)──▶ CrownUpsService.exe  (Windows service, LocalSystem)
-                                 • reads the UPS every 2 s (Megatec Q1)
-                                 • shutdown logic, events, history CSV
-                                 • local API + dashboard on http://localhost:47815 (loopback only)
-                                        ▲
-                                        │ HTTP + token
-                                 CrownUPS.exe  (tray app, per user)
-                                 • tray icon, notifications, dashboard window (WebView2)
-```
 
-- **Service** (`CrownUPS`, automatic start, restarts itself if it fails): owns the UPS connection and does the shutdown
-  (`shutdown.exe /s /f /t <warning>`), so protection does not depend on the tray app or on anyone being signed in.
-- **Tray app**: starts minimized at sign-in. Closing or minimizing the window keeps it in the tray. "Exit" closes only the app; protection keeps running.
-- **Protocol**: see [docs/PROTOCOL.md](docs/PROTOCOL.md).
+- The **service** (`CrownUPS`, automatic start, restarts itself if it fails) reads the UPS every 2 seconds using the Megatec `Q1` command,
+  sent as a USB string-descriptor request. It owns the shutdown logic, so protection never depends on the tray app or on anyone being signed in.
+- The **tray app** shows the dashboard (served by the service) in a WebView2 window. Closing it keeps it in the tray, and *Exit* closes only the app.
+- Protocol details, status bits and the battery health method are in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
-### Security
-
-- The API listens on `localhost` only, and HTTP.sys rejects other host names (blocks DNS rebinding).
-- Reading status is open to local programs. Changing settings or sending a command needs the random token in
-  `C:\ProgramData\CrownUPS\api.token`. That folder is writable only by SYSTEM and Administrators, and local users can read it.
-- Only three UPS commands exist in the app: alarm toggle, quick test, cancel test. There is no code path to switch the UPS output off.
-- The dashboard page has a strict Content-Security-Policy and loads nothing from the internet.
-
-## Files and logs
+<details>
+<summary><b>Files and logs</b></summary>
 
 | Path | What |
 |---|---|
 | `C:\Program Files\Crown UPS Monitor\` | App, service, dashboard page |
-| `C:\ProgramData\CrownUPS\settings.json` | Settings (edit in the app) |
-| `C:\ProgramData\CrownUPS\logs\events.log` | Power events and app events |
+| `C:\ProgramData\CrownUPS\settings.json` | Settings (change them in the app) |
 | `C:\ProgramData\CrownUPS\battery.json` | Battery health measurements and counters |
+| `C:\ProgramData\CrownUPS\logs\events.log` | Power events and app events |
 | `C:\ProgramData\CrownUPS\logs\service.log` | Diagnostic log |
 | `C:\ProgramData\CrownUPS\history\yyyy-MM-dd.csv` | Readings every 10 s and on every status change |
 
-## Troubleshooting
+</details>
 
-- **"UPS not connected"**: check the USB cable, and try another USB port. In the app, go to Settings → UPS and connection,
-  where "Found now" lists matching USB devices. Other Megatec UPSes may use a different VID:PID, which you can add there.
-- **Serial cable**: choose "RS-232 serial" and the COM port in Settings.
-- **No notifications**: check Windows Settings → System → Notifications, and Focus / Do not disturb.
-- **Service not running**: open `services.msc`, start "Crown UPS Monitor", and check `service.log`.
+<details>
+<summary><b>Troubleshooting</b></summary>
 
-## Build from source
+- **"UPS not connected"**: check the USB cable and try another port. *Settings → UPS & Connection* shows matching USB devices under "Found now".
+- **Serial cable**: choose *RS-232 serial* and the COM port in Settings.
+- **No notifications**: check *Windows Settings → System → Notifications* and Do Not Disturb.
+- **Service not running**: open `services.msc`, start *Crown UPS Monitor*, then check `service.log`.
 
-Requirements: [.NET SDK](https://dot.net) 8 or newer (builds the .NET Framework 4.8 targets) and
-[Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
+</details>
+
+## 🛡️ Security
+
+- **Code scanning:** [CodeQL](https://github.com/MuhammadAliKhan1/crown-ups-monitor/security/code-scanning) (`security-extended` rules) checks the C#, JavaScript and workflow code on every push and weekly.
+- **Supply chain:** [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/MuhammadAliKhan1/crown-ups-monitor) rates the project's practices, every GitHub Action is pinned to a commit, and Dependabot watches dependencies.
+- **Releases:** built by GitHub Actions from the tagged commit, with `SHA256SUMS.txt` and a signed [build provenance attestation](https://github.com/MuhammadAliKhan1/crown-ups-monitor/attestations).
+- **Runtime:** loopback-only API, random token for any change, read-only data folder for standard users, strict CSP, and no internet access needed.
+
+Found a vulnerability? Please report it **privately**. See [SECURITY.md](SECURITY.md).
+
+## 🛠️ Build from source
+
+You need the [.NET SDK](https://dot.net) 8+ and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1 -Version 1.0.0
-# Output: dist\CrownUPS-Setup-1.0.0.exe   (app files in build\app)
+powershell -ExecutionPolicy Bypass -File build.ps1 -Version 1.0.0   # → dist\CrownUPS-Setup-1.0.0.exe
 ```
-
-Run without installing (no admin needed, test mode never shuts down):
-
-```powershell
-src\CrownUps.Service\bin\Release\net48\CrownUpsService.exe --console --dry-run --data devdata --port 47816
-src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
-```
-
-Service options: `--console`, `--dry-run`, `--data <dir>`, `--port <n>`, `--install`, `--uninstall`.
-Tray options: `--minimized`, `--data <dir>`, `--devtools`.
-
-### Project layout
 
 | Folder | |
 |---|---|
-| `src/CrownUps.Core` | USB HID and serial transports, Megatec parser, settings |
-| `src/CrownUps.Service` | Windows service: monitor engine, shutdown, history, events, local API |
-| `src/CrownUps.Tray` | Tray app and dashboard window (WinForms + WebView2) |
-| `www/` | Dashboard page (plain HTML/JS/SVG, no external libraries) |
-| `installer/` | Inno Setup script |
-| `tools/make-icon.ps1` | Generates `assets/app.ico` |
+| [`src/CrownUps.Core`](src/CrownUps.Core) | USB HID and serial transports, Megatec parser, settings |
+| [`src/CrownUps.Service`](src/CrownUps.Service) | Windows service: monitor, shutdown, battery health, history, events, local API |
+| [`src/CrownUps.Tray`](src/CrownUps.Tray) | Tray app and dashboard window (WinForms + WebView2) |
+| [`www/`](www) | Dashboard (plain HTML/JS/SVG, no external libraries) |
+| [`installer/`](installer) | Inno Setup script |
 
-Releases are built by GitHub Actions when a tag like `v1.0.0` is pushed ([.github/workflows/build.yml](.github/workflows/build.yml)).
+Dev loop, test mode and contribution guidelines: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## License
+## 🤝 Contributing
 
-[MIT](LICENSE). Third-party components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Compatibility reports, bug reports, docs and code are all welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+If the app saved your work during a power cut, a ⭐ helps others find it.
+
+## 🙏 Acknowledgements
+
+- [Network UPS Tools](https://networkupstools.org/): its source code and docs were the reference for the Megatec protocol and the MEC0003 USB string indexes. No NUT code is included.
+- [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) for the dashboard window ([notices](THIRD-PARTY-NOTICES.md)).
+
+## 📄 License
+
+[MIT](LICENSE) © Crown UPS Monitor contributors

@@ -66,3 +66,8 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 foreach ($data in $images) { $bw.Write($data) }
 $bw.Close()
 Write-Host "Wrote $out"
+
+# PNG logo for the README
+$png = Join-Path $root 'assets\logo.png'
+[System.IO.File]::WriteAllBytes($png, (New-IconPng 256))
+Write-Host "Wrote $png"
