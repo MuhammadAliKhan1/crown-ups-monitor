@@ -377,7 +377,10 @@ namespace CrownUps.Service
             string title;
             switch (name)
             {
-                case "beeper.toggle": cmd = MegatecCommand.BeeperToggle; title = "Beeper toggled"; break;
+                case "beeper.toggle":
+                    cmd = MegatecCommand.BeeperToggle;
+                    title = "Alarm switched (muted ↔ unmuted). This UPS doesn't report which state it's in: run a quick battery test and listen. If it beeps, the alarm is on.";
+                    break;
                 case "test.quick": cmd = MegatecCommand.TestQuick; title = "Quick battery test started (about 10 seconds)"; break;
                 case "test.cancel": cmd = MegatecCommand.CancelTest; title = "Battery test cancelled"; break;
                 default: throw new ArgumentException("Unknown command: " + name);
