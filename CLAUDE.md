@@ -4,7 +4,8 @@ Read this first. It holds everything a new session needs to keep working on this
 decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
 
 Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
-State at handoff (2026-12-07): **v1.1.3 released and installed on the owner's PC**; tested end-to-end including a real power cut.
+State at handoff (2026-12-10): **v1.2.0 released** (admin approval for every change, battery health method 3, chart zoom); the owner installs it from the release.
+v1.1.3 was tested end-to-end including a real power cut (2026-12-07). In 1.2.0 the approved-change path was tested on the owner's PC with a dev build.
 
 ## What it is
 
@@ -185,7 +186,7 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 2. Commit and push to `main`; wait for build + CodeQL to pass.
 3. `git tag -a vX.Y.Z -m "Crown UPS Monitor X.Y.Z"` then `git push origin vX.Y.Z`.
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes from `.github/release-notes.md` (`{{VERSION}}` is replaced).
-Released so far: v1.1.2, v1.1.3.
+Released so far: v1.1.2, v1.1.3, v1.2.0.
 
 ## Traps already hit (Windows PowerShell 5.1)
 

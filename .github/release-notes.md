@@ -18,6 +18,8 @@ Requirements: Windows 10 (1809+) or 11, 64-bit. The dashboard uses Microsoft Edg
 
 Run the new installer over the old one. Settings, history and battery health data are kept, and the service restarts on its own.
 
+Since 1.2.0, every change in the app (settings, alarm, battery test) asks for Windows administrator approval. Click **Yes** in the prompt to apply it.
+
 ## 🗑️ Uninstall
 
 Use any of these:
