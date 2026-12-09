@@ -51,16 +51,18 @@ namespace CrownUps.Service
     /// so the same load pulls the voltage down further. Results are compared with the battery's own first measurements,
     /// combined with its age.
     ///
-    /// Method 3 (current): the charging voltage before the load is the median of the last 10 minutes on mains (it wanders by
-    /// about 0.5 V); the loaded voltage is the median of the three lowest readings, sampled every half second while
-    /// measuring; and only measurements taken after at least 12 hours on mains are compared, because a battery used shortly
-    /// before reacts differently (two tests an hour apart on a new battery gave 1.9 V and 2.5 V drops).
+    /// Method 4 (current): the charging voltage before the load is the median of the last 10 minutes on mains (it wanders by
+    /// about 0.5 V); the loaded voltage is the median of the three lowest readings, and the load is the median load of
+    /// those same readings (the UPS updates its status bits a few seconds before its load and voltage, so early readings
+    /// in a test still show the mains load; method 3 used all readings and once recorded 19% instead of ~40%); and only
+    /// measurements taken after at least 12 hours on mains are compared, because a battery used shortly before reacts
+    /// differently (two tests an hour apart on a new battery gave 1.9 V and 2.5 V drops).
     /// </summary>
     public sealed class BatteryHealth
     {
         private const double FullOcvPerBlock = 12.73;   // open-circuit voltage of a charged 12 V lead-acid block
         private const double CollapsePerBlock = 10.5;    // below this under a short load the battery is exhausted
-        internal const int CurrentMethod = 3;
+        internal const int CurrentMethod = 4;
         internal const double RestHoursNeeded = 12;
         private const double RestWindowMinutes = 10;
         private readonly string _path;
@@ -104,8 +106,16 @@ namespace CrownUps.Service
         public DateTime LastTestUtc { get { lock (_lock) return FromMs(_state.LastTestTime); } }
         public DateTime LastOutageEndUtc { get { lock (_lock) return FromMs(_state.LastOutageEnd); } }
 
-        /// <summary>True while a test or power cut is being measured (the engine then polls faster).</summary>
-        public bool Measuring => _window != null && !_window.Done;
+        /// <summary>Hours since the battery last supplied power (end of a test or power cut); very large if never.</summary>
+        public double HoursSinceLastUse
+        {
+            get
+            {
+                long last;
+                lock (_lock) last = _state.LastBatteryUseEnd;
+                return last <= 0 ? double.MaxValue : (Now() - last) / 3600000.0;
+            }
+        }
 
         private static DateTime FromMs(long ms) => ms <= 0 ? DateTime.MinValue : DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
 
@@ -209,8 +219,11 @@ namespace CrownUps.Service
             w.Done = true;
             lock (_lock) { _state.LastBatteryUseEnd = Now(); Save(); }
 
-            // Median of the three lowest readings: settled, but one odd reading can't decide the result.
-            double loaded = w.Volts.Count == 0 ? 0 : Median(w.Volts.OrderBy(x => x).Take(3));
+            // Median of the three lowest readings: settled, but one odd reading can't decide the result. The load comes from
+            // those same readings, because the first readings of a test can still show the mains load and voltage.
+            var lowest = Enumerable.Range(0, w.Volts.Count).OrderBy(i => w.Volts[i]).Take(3).ToList();
+            double loaded = lowest.Count == 0 ? 0 : Median(lowest.Select(i => w.Volts[i]));
+            double load = lowest.Count == 0 ? 0 : Median(lowest.Select(i => w.Loads[i]));
             if (w.Volts.Count == 0 || w.Rest <= 0 || loaded > w.Rest - 0.3)
             {
                 if (w.Source == "test")
@@ -221,7 +234,7 @@ namespace CrownUps.Service
             {
                 Time = Now(),
                 Source = w.Source,
-                LoadPercent = Math.Round(Median(w.Loads), 1),
+                LoadPercent = Math.Round(load, 1),
                 LoadedVoltage = Math.Round(loaded, 2),
                 RestVoltage = Math.Round(w.Rest, 2),
                 NominalVoltage = w.Nominal,
@@ -245,7 +258,8 @@ namespace CrownUps.Service
                     text + ". The battery could not hold its voltage.");
             else if (w.Source == "test" && !m.Comparable)
                 _events.Add("battery_test", "info", "Battery test passed", text +
-                    $". Not used for the health score: the battery was used {m.RestHours:0.#} hours before, and needs {RestHoursNeeded:0} hours on mains to compare fairly.");
+                    $". Not used for the health score: the battery was used {(m.RestHours < 1 ? "less than an hour" : $"{m.RestHours:0.#} hours")} before, " +
+                    $"and needs {RestHoursNeeded:0} hours on mains to compare fairly.");
             else if (w.Source == "test")
                 _events.Add("battery_test", "info", "Battery test passed", text + (summary.HealthPercent.HasValue ? $", health {summary.HealthPercent}%." : "."));
             CheckVerdict(s, summary);

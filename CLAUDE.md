@@ -4,7 +4,7 @@ Read this first. It holds everything a new session needs to keep working on this
 decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
 
 Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
-State at handoff (2026-12-10): **v1.2.0 released** (admin approval for every change, battery health method 3, chart zoom); the owner installs it from the release.
+State at handoff (2026-12-10): **v1.2.1 released**; v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
 v1.1.3 was tested end-to-end including a real power cut (2026-12-07). In 1.2.0 the approved-change path was tested on the owner's PC with a dev build.
 
 ## What it is
@@ -91,7 +91,7 @@ UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, a
 | `src/CrownUps.Core/Transport/` | `UsbHidTransport` (Krauler string indexes, "UPS No Ack" retry, action commands sent **once**), `SerialTransport` (2400 8N1, DTR on / RTS off), `TransportFactory` (never probes COM ports on its own) |
 | `src/CrownUps.Core/Protocol/` | `MegatecCommand` (text + USB index), `MegatecParser` (Q1/F/I), `BatteryEstimator` (NUT-style 10.4–13.0 V per 12 V block) |
 | `src/CrownUps.Core/Settings/AppSettings.cs` | All settings, defaults, and clamping in `Apply()` |
-| `src/CrownUps.Service/Engine.cs` | Poll loop, connect/reconnect (3 failed polls and ≥ 5 s without a reading means comm lost), 0.5 s polling while a battery measurement runs, power-cut timer, shutdown/cancel, overload events, auto battery test, commands (allow-list) |
+| `src/CrownUps.Service/Engine.cs` | Poll loop, connect/reconnect (3 failed polls and ≥ 5 s without a reading means comm lost), power-cut timer, shutdown/cancel, overload events, auto battery test, commands (allow-list) |
 | `src/CrownUps.Service/BatteryHealth.cs` | Health measurements and verdict (see below) |
 | `src/CrownUps.Service/ApiServer.cs` | Read-only routes, CSP and security headers, static files with path-traversal guard; POST → 403 |
 | `src/CrownUps.Service/ControlServer.cs` | `ControlServer` (pipe listener, identifies the caller) and `ControlHandler` (admin check, settings/commands, events) |
@@ -105,7 +105,7 @@ UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, a
 | `build.ps1` | `dotnet publish` both apps to `build\app`, trims, adds licenses, runs ISCC to `dist\` |
 | `tools/make-icon.ps1` | Generates `assets/app.ico` and `assets/logo.png` |
 | `.github/workflows/` | `build.yml` (job `build`: unit tests, build, checksums, read-only token; job `release`, tags only: provenance attestation and release, the only job with write access), `codeql.yml`, `scorecard.yml`. All actions **pinned to commit SHAs**; Inno Setup pinned to a Chocolatey version (update by hand) |
-| `tests/CrownUps.Tests/` | xUnit tests: parser, charge estimate, settings, event store, the shutdown engine against a fake UPS / `shutdown.exe` / clock, battery health method 3, the control handler (admin check) and the real control pipe (the test process is refused unless elevated; CI runners are elevated, so CI covers the accepted path) |
+| `tests/CrownUps.Tests/` | xUnit tests: parser, charge estimate, settings, event store, the shutdown engine against a fake UPS / `shutdown.exe` / clock, battery health method 4, the control handler (admin check) and the real control pipe (the test process is refused unless elevated; CI runners are elevated, so CI covers the accepted path) |
 | `docs/PROTOCOL.md`, `docs/COMPATIBILITY.md` | Protocol notes / tested UPS list (community PRs welcome) |
 
 ### API (http://localhost:47815)
@@ -128,13 +128,17 @@ the timer keeps running.
 - **Battery tests:** OB + CAL is **not** a power cut, whoever started the test (dashboard, auto test, or the UPS's own button), for up to
   60 s after CAL first appears, and never while a power cut is already running. A test the app didn't start is logged and counted for battery health.
   `test.quick` is refused during a power cut.
+- **End of a test:** the UPS clears CAL a moment before OB (real: `OB` with 242 V in at 03:36:30 on 2026-12-10). For 20 s after CAL was
+  last seen, OB while the input still reads ≥ 90% of the pre-test mains voltage is not a power cut. A blackout (~0 V) or brownout (far
+  below normal) is still caught at once.
 - All of this is covered by `tests/CrownUps.Tests/ServiceTests.cs` (engine with a fake UPS, fake `shutdown.exe` and a test clock).
 
-### Battery health (BatteryHealth.cs, Method = 3, settled 2026-12-10)
+### Battery health (BatteryHealth.cs, Method = 4, settled 2026-12-10)
 
 - Rest (float) voltage = **median of the last 10 min on mains** (it wanders 27.0–27.5 V; not recorded right after a test).
-- During a test or power cut the engine polls every **0.5 s**; between 2 s and 12 s (test) or 16 s (outage) the loaded voltage is the
-  **median of the 3 lowest** readings, load = median load.
+- Between 2 s and 12 s (test) or 16 s (outage) the loaded voltage is the **median of the 3 lowest** readings, and the load is the median
+  load **of those same 3 readings**: the UPS updates its status bits before its load/voltage, so early test readings still show mains values
+  (Method 3 used all readings' loads and recorded 19% instead of ~40%). Polling stays at `PollSeconds` (see Traps: no fast polling).
 - **Comparable** only if the battery had ≥ 12 h on mains since its last use (`LastBatteryUseEnd`; unknown counts as rested). Real data:
   two tests an hour apart on the new battery gave 1.9 V and 2.5 V drops. Non-comparable ones are shown as "Not compared", but a collapse always counts.
 - Index = (rest − loaded) × loaded ÷ load%. Health % = median of the first 3 comparable measurements ÷ median of the latest 3, per source (test / outage).
@@ -144,11 +148,15 @@ the timer keeps running.
   - **Replace soon:** health < 60, or age ≥ expected life.
   - **Fair:** health < 80, or within 6 months of expected life.
   - **Good:** otherwise. **Not measured yet:** no comparable measurements.
-- Measurements before `BatteryInstalledDate`, or with `Method != 3`, are ignored (kept in `battery.json`). Method 1 (an OCV reference) was
+- Measurements before `BatteryInstalledDate`, or with `Method != 4`, are ignored (kept in `battery.json`). Method 1 (an OCV reference) was
   discarded because float surface charge made the drop look like almost nothing; Method 2 (single lowest reading, single float reading,
-  no rest rule) was too noisy. When no Method-3 measurement exists, `EnsureTestSchedule` makes the auto test due within an hour and logs a one-time note.
+  no rest rule) was too noisy; Method 3 (1.2.0) took the load from all readings. When no current-method measurement exists, `EnsureTestSchedule`
+  makes the auto test due soon and logs a one-time note.
 - Owner's Method-2 readings (2026-12-07, kept for reference): 27.5 → 25.6 V and, an hour later, 27.3 → 24.8 V, both at ~40% load.
-- Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, 10:00–20:00 local, ≥ 10 min after the last test.
+- Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, ≥ 12 h since the battery was
+  last used (so the result is always comparable), 10:00–20:00 local, ≥ 10 min after the last test.
+- This USB chip has **no timed test**: NUT's krauler driver lists `T<n>` as "not implemented (don't know how to pass the parameter)".
+  Only `T` (10 s) and `TL` (until low battery, never used) exist.
 
 ## Build, run and test
 
@@ -186,9 +194,12 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 2. Commit and push to `main`; wait for build + CodeQL to pass.
 3. `git tag -a vX.Y.Z -m "Crown UPS Monitor X.Y.Z"` then `git push origin vX.Y.Z`.
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes from `.github/release-notes.md` (`{{VERSION}}` is replaced).
-Released so far: v1.1.2, v1.1.3, v1.2.0.
+Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1.
 
 ## Traps already hit (Windows PowerShell 5.1)
+
+- **Don't poll the MEC0003 chip faster than every 2 s.** 1.2.0 polled every 0.5 s during battery tests; the chip then stopped answering
+  for ~5 s (`ERROR_DEVICE_NOT_CONNECTED`, 1167) in 3 of 4 tests. 1.1.3 at 2 s never dropped. Two programs polling it at once also caused a drop.
 
 - `Start-Process -ArgumentList @(...)` does **not** quote elements containing spaces (this folder used to be `...\Crown UPS`). Pass one string with embedded quotes.
 - `Set-Content -Encoding utf8` writes a **BOM**. For git commit messages use `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))` then `git commit -F path`.

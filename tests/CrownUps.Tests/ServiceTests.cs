@@ -264,6 +264,68 @@ namespace CrownUps.Tests
         }
 
         [Fact]
+        public void TheEndOfATestIsNotAPowerCut()
+        {
+            // Real readings, 2026-12-10 03:36: OB CAL ... OB (242 V in) ... OL.
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(10);
+                h.Ups.Status = FakeUps.TestTail;
+                h.Advance(4);
+                h.Ups.Status = FakeUps.Mains;
+                h.Advance(10);
+                Assert.Equal(0, h.Count("power_cut"));
+                Assert.Equal(0, h.Count("power_restored"));
+            }
+        }
+
+        [Fact]
+        public void ARealPowerCutRightAfterATestIsCaughtAtOnce()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(10);
+                h.Ups.Status = FakeUps.OnBattery;   // 0 V in
+                h.Advance(2);
+                Assert.Equal(1, h.Count("power_cut"));
+            }
+        }
+
+        [Fact]
+        public void ABrownoutRightAfterATestIsCaughtAtOnce()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(10);
+                h.Ups.Status = FakeUps.Brownout;    // 150 V in: well below the 242 V before the test
+                h.Advance(2);
+                Assert.Equal(1, h.Count("power_cut"));
+            }
+        }
+
+        [Fact]
+        public void OnBatteryWithMainsLongAfterATestIsAPowerCut()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(10);
+                h.Ups.Status = FakeUps.Mains;
+                h.Advance(30);
+                h.Ups.Status = FakeUps.TestTail;    // the UPS left mains for another reason
+                h.Advance(2);
+                Assert.Equal(1, h.Count("power_cut"));
+            }
+        }
+
+        [Fact]
         public void AStuckTestBitCannotHideAPowerCut()
         {
             using (var h = new EngineHarness())

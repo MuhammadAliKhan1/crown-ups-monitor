@@ -30,6 +30,10 @@ namespace CrownUps.Tests
         public const string OnBattery = "(000.0 000.0 230.0 040 50.0 25.6 29.0 10001000";
         public const string BatteryTest = "(242.0 000.0 244.0 040 50.1 25.6 29.0 10001100";
         public const string TestOnMains = "(242.0 000.0 244.0 018 50.1 27.4 29.0 00001100";
+        /// <summary>Seen on the real UPS right after a test: test bit already cleared, on-battery bit not yet, mains still present.</summary>
+        public const string TestTail = "(242.0 000.0 230.0 039 49.8 24.6 29.0 10001000";
+        /// <summary>Mains too low: the UPS switches to battery although some voltage is still there.</summary>
+        public const string Brownout = "(150.0 000.0 230.0 040 50.0 25.6 29.0 10001000";
 
         public string Status { get; set; } = Mains;
         public List<MegatecCommand> Sent { get; } = new List<MegatecCommand>();

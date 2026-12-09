@@ -24,8 +24,11 @@ namespace CrownUps.Service
         internal const int ShutdownRetrySeconds = 30;
         /// <summary>A UPS test bit that stays on longer than this is not trusted (a real power cut could hide behind it).</summary>
         internal const int MaxTestSeconds = 60;
-        /// <summary>Poll interval while a battery measurement is running.</summary>
-        internal const int FastPollMs = 500;
+        /// <summary>
+        /// For this long after the test bit was last seen, "on battery" while the mains input still reads normal is the tail
+        /// of a test (the UPS clears the test bit a moment before the on-battery bit), not a power cut.
+        /// </summary>
+        internal const int TestTailSeconds = 20;
 
         private readonly SettingsStore _settings;
         private readonly EventStore _events;
@@ -64,6 +67,8 @@ namespace CrownUps.Service
         private bool _overload;
         private DateTime _testStartedUtc = DateTime.MinValue;
         private DateTime? _upsTestSeenUtc;      // when the UPS's "test in progress" bit was first seen
+        private DateTime? _lastTestBitUtc;      // when the test bit was last seen
+        private double _mainsInputVoltage;      // input voltage on the last normal reading on mains
         private bool _resumedDuringOutage;
 
         // Shutdown state
@@ -149,11 +154,10 @@ namespace CrownUps.Service
                 {
                     ServiceLog.Write("Monitor loop error: " + ex);
                 }
-                // Poll every half second while a battery test or the start of a power cut is measured, for a steadier result.
-                bool measuring = _battery.Measuring || (_utcNow() - _testStartedUtc).TotalSeconds < 25;
-                int interval = measuring ? FastPollMs : s.PollSeconds * 1000;
-                int wait = interval - (int)(DateTime.UtcNow - started).TotalMilliseconds;
-                _stop.WaitOne(Math.Max(measuring ? 100 : 200, wait));
+                // Always the normal interval: polling the MEC0003 chip every half second during battery tests (1.2.0)
+                // made it stop answering for several seconds (ERROR_DEVICE_NOT_CONNECTED), so faster polling was removed.
+                int wait = s.PollSeconds * 1000 - (int)(DateTime.UtcNow - started).TotalMilliseconds;
+                _stop.WaitOne(Math.Max(200, wait));
             }
         }
 
@@ -240,6 +244,7 @@ namespace CrownUps.Service
             if (r.OnBattery || r.TestInProgress || _onBatterySinceUtc != null || (now - _testStartedUtc).TotalMinutes < 10) return;
             if ((r.BatteryCharge ?? 0) < 100) return;                                  // battery must be full
             if ((now - _battery.LastOutageEndUtc).TotalHours < 24) return;            // let it recharge after a power cut
+            if (_battery.HoursSinceLastUse < BatteryHealth.RestHoursNeeded) return;   // so the result can be compared
             int hour = now.ToLocalTime().Hour;
             if (hour < 10 || hour >= 20) return;                                      // daytime only (the UPS may beep)
             if ((now - _battery.LastTestUtc).TotalDays < s.BatteryAutoTestDays) return;
@@ -313,7 +318,9 @@ namespace CrownUps.Service
         /// </summary>
         private void TrackUpsTest(UpsReading r, DateTime now)
         {
+            if (!r.OnBattery && !r.TestInProgress && (r.InputVoltage ?? 0) > 0) _mainsInputVoltage = r.InputVoltage.Value;
             if (!r.TestInProgress) { _upsTestSeenUtc = null; return; }
+            _lastTestBitUtc = now;
             if (_upsTestSeenUtc != null) return;
             _upsTestSeenUtc = now;
             if ((now - _testStartedUtc).TotalSeconds < MaxTestSeconds || _onBatterySinceUtc != null) return;
@@ -335,6 +342,13 @@ namespace CrownUps.Service
                 // running, and only for a limited time, so a stuck test bit cannot hide a real one.
                 if (onBattery && r.TestInProgress && _onBatterySinceUtc == null && _upsTestSeenUtc.HasValue &&
                     (now - _upsTestSeenUtc.Value).TotalSeconds < MaxTestSeconds)
+                    onBattery = false;
+                // The end of a test: the UPS drops the test bit a moment before the on-battery bit. If the mains input still
+                // reads normal (within 10% of before the test), it's that tail, not a power cut. A real cut reads ~0 V, and a
+                // brownout that sends the UPS to battery reads well below normal, so both are still caught.
+                if (onBattery && !r.TestInProgress && _onBatterySinceUtc == null && _lastTestBitUtc.HasValue &&
+                    (now - _lastTestBitUtc.Value).TotalSeconds < TestTailSeconds &&
+                    _mainsInputVoltage > 0 && (r.InputVoltage ?? 0) >= 0.9 * _mainsInputVoltage)
                     onBattery = false;
             }
             else

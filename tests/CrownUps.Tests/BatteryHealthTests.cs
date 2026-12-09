@@ -77,6 +77,26 @@ namespace CrownUps.Tests
         }
 
         [Fact]
+        public void TakesTheLoadFromTheLowestReadingsNotTheEarlyOnes()
+        {
+            OnMains(27.2);
+            // The UPS updates its status bits before its load and voltage: the first readings of a test still show mains values.
+            _health.MarkTestStarted();
+            var readings = new (double v, double load)[] { (27.2, 18), (27.2, 18), (27.1, 19), (27.1, 19), (27.1, 19), (27.0, 19), (26.9, 19),
+                (25.6, 40), (25.4, 41), (25.4, 40), (25.5, 41) };
+            for (int i = 0; i < 30; i++)
+            {
+                var (v, load) = readings[Math.Min(i / 2, readings.Length - 1)];
+                _health.Observe(Reading(v, load, true, true), false, true, _settings);
+                _now = _now.AddSeconds(0.5);
+            }
+            _health.Observe(Reading(27.0, 18, false, false), false, true, _settings);
+            var m = Saved().Single();
+            Assert.Equal(25.4, m.LoadedVoltage);
+            Assert.InRange(m.LoadPercent, 40, 41);   // not ~19% from the early readings
+        }
+
+        [Fact]
         public void ATestSoonAfterAnotherIsShownButNotCompared()
         {
             OnMains(27.4);
