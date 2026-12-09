@@ -96,7 +96,7 @@ UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, a
 | `src/CrownUps.Service/ControlServer.cs` | `ControlServer` (pipe listener, identifies the caller) and `ControlHandler` (admin check, settings/commands, events) |
 | `src/CrownUps.Core/Control/ControlChannel.cs` | Pipe name, message framing (one JSON line, max 64 KB), client `Send` with the owner check, server pipe ACL |
 | `src/CrownUps.Tray/AdminApproval.cs` | UAC flow: starts the elevated `--control` copy, reply pipe, `RunHelper` |
-| `src/CrownUps.Service/HistoryStore.cs` / `EventStore.cs` | 24 h in memory + daily CSV / event log. Event ids are saved as a 7th column of `events.log` so they keep growing across restarts (the tray detects new events by id); the log rotates to `events.log.1` at 1 MB |
+| `src/CrownUps.Service/HistoryStore.cs` / `EventStore.cs` | 24 h in memory (every poll) + daily CSV (every 10 s). `ToJson(from, to)` serves any range up to 31 days in ≤ 720 time buckets with avg + `...Min`/`...Max` per key; finished days are cached (LRU 32). Event log: Event ids are saved as a 7th column of `events.log` so they keep growing across restarts (the tray detects new events by id); the log rotates to `events.log.1` at 1 MB |
 | `src/CrownUps.Service/ServiceSetup.cs` | `--install` / `--uninstall` through `sc.exe` (used by the installer) |
 | `src/CrownUps.Tray/` | `TrayContext` (icon, menu, 2 s polling, toasts via `NotifyIcon.ShowBalloonTip`), `DashboardForm` (WebView2, dark title bar via DWM, hide-to-tray, `control` web messages from its own origin go to `AdminApproval`, external links open in the browser), `IconFactory`, `StartupRegistration` (HKCU Run; `CrownUPS.exe --set-startup on` or `off` sets it and exits) |
 | `www/index.html` | Whole dashboard (single file, vanilla JS/SVG, no external resources). Pages: Dashboard, History, Battery, Events, Settings, UPS Details. Deep links `#history` etc. |
@@ -109,7 +109,7 @@ UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, a
 
 ### API (http://localhost:47815)
 
-GET `/api/status` (everything: reading, rating, info, shutdown state, settings, battery summary, lastEventId) · `/api/history?minutes=` ·
+GET `/api/status` (everything: reading, rating, info, shutdown state, settings, battery summary, lastEventId) · `/api/history?minutes=` (up to 31 days) or `/api/history?from=&to=` (unix ms, for zoom) ·
 `/api/events?after=&max=` · `/api/settings` · `/api/battery` · `/api/serial-ports` · `/api/usb-devices` · `/api/history.csv?date=`.
 No changes over HTTP (POST → 403). Changes go over the control pipe: `{"op":"settings","values":{...partial AppSettings...}}` or
 `{"op":"command","command":"beeper.toggle"}` (also `test.quick`, `test.cancel`). Reply: `{"ok":true,...}` or `{"ok":false,"error":"...","denied":true}`.

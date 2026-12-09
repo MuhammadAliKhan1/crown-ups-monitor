@@ -58,7 +58,7 @@ the login screen. Gives an on-screen warning and cancels itself if power returns
 
 **📊 Live dashboard**<br>
 Mains and output voltage, frequency, load in % and watts, battery voltage and charge, temperature and status flags, updated every 2 seconds.
-24-hour charts with power cuts shaded.
+Charts from 15 minutes to 30 days with power cuts shaded: drag to zoom in, and short dips stay visible as a lowest-to-highest band.
 
 </td>
 </tr>

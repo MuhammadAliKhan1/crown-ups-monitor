@@ -78,8 +78,14 @@ namespace CrownUps.Service
                     {
                         case "/api/status": SendJson(ctx, 200, Json.Serialize(_engine.GetStatus())); return;
                         case "/api/history":
-                            int minutes = int.TryParse(req.QueryString["minutes"], out int m) ? Math.Max(5, Math.Min(1440, m)) : 60;
-                            SendJson(ctx, 200, _history.ToJson(minutes, _settings.Current.PollSeconds));
+                            int poll = _settings.Current.PollSeconds;
+                            if (long.TryParse(req.QueryString["from"], out long from) && long.TryParse(req.QueryString["to"], out long to) && to > from)
+                                SendJson(ctx, 200, _history.ToJson(from, to, poll));   // a zoomed-in or past range
+                            else
+                            {
+                                int minutes = int.TryParse(req.QueryString["minutes"], out int m) ? Math.Max(5, Math.Min(HistoryStore.MaxRangeDays * 1440, m)) : 60;
+                                SendJson(ctx, 200, _history.ToJson(minutes, poll));
+                            }
                             return;
                         case "/api/events":
                             long after = long.TryParse(req.QueryString["after"], out long a) ? a : 0;
