@@ -33,7 +33,7 @@ namespace CrownUps.Tray
 
         public TrayContext(bool startMinimized, string dataDir, bool devTools, EventWaitHandle showEvent)
         {
-            _api = new ApiClient(new AppPaths(dataDir));
+            _api = new ApiClient(dataDir);
             _devTools = devTools;
             _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 

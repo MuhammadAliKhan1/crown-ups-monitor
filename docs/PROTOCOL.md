@@ -73,26 +73,35 @@ The shutdown timer is the dependable trigger.
 
 ## Battery health
 
-The protocol has no health or "replace battery" field, so the app measures it itself:
+The protocol has no health or "replace battery" field, so the app measures it itself (method 3):
 
-1. While on mains it remembers the battery's charging (float) voltage, about 27.2–27.5 V on this unit, which the UPS charger holds steady.
-2. During a 10-second test (`T`) or a power cut it records the **lowest** battery voltage in the first 12–16 seconds, and the load at that moment.
-   The UPS's readings lag about 4 seconds, so the lowest value is the most settled one.
+1. While on mains it keeps the battery's charging (float) voltage over the last 10 minutes and uses the **median**. On this unit the
+   reading wanders between 27.0 and 27.5 V, so a single reading isn't reliable.
+2. During a 10-second test (`T`) or the first 16 seconds of a power cut it reads the UPS every half second and takes the
+   **median of the three lowest** battery voltages, and the median load. The UPS's readings lag about 4 seconds, so the lowest values are
+   the most settled; using three of them means one odd reading can't decide the result.
 3. Index = voltage drop × voltage ÷ load %. This is proportional to the drop per amp of current, so it grows with internal resistance.
    The rated watts cancel out when two measurements are compared.
-4. Health % = median index of the first 3 measurements ÷ median of the latest 3, compared within the same kind (test or power cut).
+4. **Only measurements taken after at least 12 hours on mains are compared.** A battery that was used shortly before reacts differently:
+   on the CMUS-1200-M two tests an hour apart on a new battery gave 1.9 V and 2.5 V drops, which would look like a 25% loss.
+   Such measurements are still shown, marked "Not compared". The automatic test (every 30 days, 24 hours after a power cut) always qualifies.
+5. Health % = median index of the first 3 compared measurements ÷ median of the latest 3, within the same kind (test or power cut).
    80% or more is Good, 60–80% Fair, under 60% Replace soon.
-5. If the voltage falls below 10.5 V per 12 V block, or the UPS flags a fault or low battery during a short test, the battery is rated Replace now.
-6. Age: an install date and an expected life (default 3 years) give a replace-by date. The last 6 months count as Fair, and past it as Replace soon.
+6. If the voltage falls below 10.5 V per 12 V block, or the UPS flags a fault or low battery, the battery is rated Replace now,
+   whenever that happens.
+7. Age: an install date and an expected life (default 3 years) give a replace-by date. The last 6 months count as Fair, and past it as Replace soon.
+
+Measurements from earlier methods are kept but not used. After an update to a new method, the next test after 12 hours on mains becomes the baseline.
+
+**Not possible with this UPS:** correcting for temperature (internal resistance rises in the cold). The CMUS-1200-M always reports 29 °C.
 
 Example (CMUS-1200-M, new install, 2026-12): 27.5 V float to 25.6 V lowest at 40% load, a 1.9 V drop. During the test the UPS reports
 `OB CAL` (bits `10001100`), which the app does not treat as a power cut. That holds for tests started with the UPS's own button
 too, for up to 60 seconds after the test bit appears (so a stuck bit can't hide a real power cut), and never during a power cut already in progress.
 
-**How precise is it?** The UPS reports voltage in 0.1 V steps and its charging voltage drifts by about 0.3 V, against a drop of
-only about 2 V, so a single measurement can be off by roughly 10%. The index also assumes the drop grows in proportion to the load,
-which is only roughly true for lead-acid batteries, so measurements taken at very different loads compare less well.
-Using medians of three helps; read the score as a trend over months rather than an exact number.
+**How precise is it?** The UPS reports voltage in 0.1 V steps against a drop of only about 2 V, so a single measurement can still be
+off by several percent. The index also assumes the drop grows in proportion to the load, which is only roughly true for lead-acid
+batteries, so measurements taken at very different loads compare less well. Read the score as a trend over months rather than an exact number.
 
 ## Serial (RS-232)
 

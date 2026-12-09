@@ -24,6 +24,10 @@ namespace CrownUps.Service
         public int Method { get; set; }
         /// <summary>The battery collapsed (below 10.5 V per 12 V block) or the UPS reported a fault / low battery.</summary>
         public bool Failed { get; set; }
+        /// <summary>Hours the battery had been on mains since it was last used (-1 = unknown).</summary>
+        public double RestHours { get; set; } = -1;
+        /// <summary>Taken after a long enough rest on mains to be compared fairly with other measurements.</summary>
+        public bool Comparable { get; set; }
     }
 
     public sealed class BatteryState
@@ -31,10 +35,14 @@ namespace CrownUps.Service
         public List<BatteryMeasurement> Measurements { get; set; } = new List<BatteryMeasurement>();
         public long LastTestTime { get; set; }
         public long LastOutageEnd { get; set; }
+        /// <summary>When the battery last stopped supplying power (end of a test or power cut).</summary>
+        public long LastBatteryUseEnd { get; set; }
         public long StatsSince { get; set; }
         public int OutageCount { get; set; }
         public double OnBatterySeconds { get; set; }
         public string LastVerdict { get; set; }
+        /// <summary>The measurement method a "method changed" note was last shown for.</summary>
+        public int MethodNoteShown { get; set; }
     }
 
     /// <summary>
@@ -42,13 +50,22 @@ namespace CrownUps.Service
     /// drops under load during battery tests and power cuts. Ageing lead-acid batteries have higher internal resistance,
     /// so the same load pulls the voltage down further. Results are compared with the battery's own first measurements,
     /// combined with its age.
+    ///
+    /// Method 3 (current): the charging voltage before the load is the median of the last 10 minutes on mains (it wanders by
+    /// about 0.5 V); the loaded voltage is the median of the three lowest readings, sampled every half second while
+    /// measuring; and only measurements taken after at least 12 hours on mains are compared, because a battery used shortly
+    /// before reacts differently (two tests an hour apart on a new battery gave 1.9 V and 2.5 V drops).
     /// </summary>
     public sealed class BatteryHealth
     {
         private const double FullOcvPerBlock = 12.73;   // open-circuit voltage of a charged 12 V lead-acid block
         private const double CollapsePerBlock = 10.5;    // below this under a short load the battery is exhausted
+        internal const int CurrentMethod = 3;
+        internal const double RestHoursNeeded = 12;
+        private const double RestWindowMinutes = 10;
         private readonly string _path;
         private readonly EventStore _events;
+        private readonly Func<DateTime> _utcNow;
         private readonly object _lock = new object();
         private BatteryState _state;
 
@@ -58,41 +75,66 @@ namespace CrownUps.Service
             public DateTime Start;
             public string Source;
             public double Rest;
+            public double RestHours;
             public double Nominal;
-            public double MinV = double.MaxValue, LoadAtMin;
-            public int Count;
+            public readonly List<double> Volts = new List<double>();
+            public readonly List<double> Loads = new List<double>();
             public bool Failed;
             public bool Done;
         }
         private Window _window;
-        private double _restVoltage;
+        private readonly Queue<KeyValuePair<DateTime, double>> _restSamples = new Queue<KeyValuePair<DateTime, double>>();
         private DateTime _lastObserve = DateTime.MinValue;
         private bool _wasOutage;
 
-        public BatteryHealth(string path, EventStore events)
+        public BatteryHealth(string path, EventStore events) : this(path, events, () => DateTime.UtcNow) { }
+
+        /// <summary>For tests: a clock the test controls.</summary>
+        internal BatteryHealth(string path, EventStore events, Func<DateTime> utcNow)
         {
             _path = path;
             _events = events;
+            _utcNow = utcNow;
             _state = Load();
             if (_state.StatsSince == 0) { _state.StatsSince = Now(); Save(); }
         }
 
-        private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        private long Now() => new DateTimeOffset(_utcNow()).ToUnixTimeMilliseconds();
 
         public DateTime LastTestUtc { get { lock (_lock) return FromMs(_state.LastTestTime); } }
         public DateTime LastOutageEndUtc { get { lock (_lock) return FromMs(_state.LastOutageEnd); } }
 
+        /// <summary>True while a test or power cut is being measured (the engine then polls faster).</summary>
+        public bool Measuring => _window != null && !_window.Done;
+
         private static DateTime FromMs(long ms) => ms <= 0 ? DateTime.MinValue : DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
 
-        /// <summary>Schedules the first automatic test about an hour after first run, so a baseline exists early.</summary>
+        /// <summary>
+        /// Makes the first automatic test due about an hour after first run, so a baseline exists early. Does the same when
+        /// the measurement method has changed and no measurement of the current method exists yet.
+        /// </summary>
         public void EnsureTestSchedule(AppSettings s)
         {
+            bool note = false;
             lock (_lock)
             {
-                if (_state.LastTestTime != 0 || s.BatteryAutoTestDays <= 0) return;
-                _state.LastTestTime = Now() - s.BatteryAutoTestDays * 86400000L + 3600000L;
+                bool hasCurrent = _state.Measurements.Any(m => m.Method == CurrentMethod);
+                if (!hasCurrent && _state.Measurements.Count > 0 && _state.MethodNoteShown < CurrentMethod)
+                {
+                    _state.MethodNoteShown = CurrentMethod;
+                    note = true;
+                }
+                if (s.BatteryAutoTestDays > 0)
+                {
+                    long dueSoon = Now() - s.BatteryAutoTestDays * 86400000L + 3600000L;
+                    if (_state.LastTestTime == 0 || (!hasCurrent && _state.LastTestTime > dueSoon)) _state.LastTestTime = dueSoon;
+                }
                 Save();
             }
+            if (note)
+                _events.Add("battery_health", "info", "Battery health measurement improved",
+                    "Earlier measurements are kept but no longer used for the health score. The next battery test after 12 hours on mains " +
+                    "(the automatic one, or one you run) becomes the new baseline.");
         }
 
         public void MarkTestStarted()
@@ -103,52 +145,73 @@ namespace CrownUps.Service
         /// <summary>Called once per poll with the latest reading (null when the UPS is unreachable).</summary>
         public void Observe(UpsReading r, bool outage, bool testActive, AppSettings s)
         {
-            DateTime now = DateTime.UtcNow;
+            DateTime now = _utcNow();
             double dt = _lastObserve == DateTime.MinValue ? 0 : Math.Min(30, (now - _lastObserve).TotalSeconds);
             _lastObserve = now;
 
             lock (_lock)
             {
                 if (outage) _state.OnBatterySeconds += dt;
-                if (_wasOutage && !outage) { _state.LastOutageEnd = Now(); Save(); }
+                if (_wasOutage && !outage) { _state.LastOutageEnd = Now(); _state.LastBatteryUseEnd = Now(); Save(); }
                 if (!_wasOutage && outage) { _state.OutageCount++; Save(); }
                 _wasOutage = outage;
             }
 
             if (r == null) { _window = null; return; }
             double v = r.BatteryVoltageTotal ?? 0;
-            bool droppedFromRest = _restVoltage > 0 && v > 0 && v < _restVoltage - 0.6;
+            double rest = RestVoltage(now);
+            bool droppedFromRest = rest > 0 && v > 0 && v < rest - 0.6;
             bool onBattery = outage || (testActive && (r.TestInProgress || r.UtilityFail || droppedFromRest));
 
             if (!onBattery)
             {
                 if (_window != null && !_window.Done) Finish(_window, s);
                 _window = null;
-                if (!r.UtilityFail && !r.TestInProgress && v > 0) _restVoltage = v;
+                // Charging voltage on mains; not right after a test, while the battery recovers.
+                if (!r.UtilityFail && !r.TestInProgress && !testActive && v > 0) _restSamples.Enqueue(new KeyValuePair<DateTime, double>(now, v));
                 return;
             }
 
             if (_window == null)
-                _window = new Window { Start = now, Source = outage ? "outage" : "test", Rest = _restVoltage, Nominal = r.NominalBatteryVoltage };
+            {
+                long lastUse;
+                lock (_lock) lastUse = _state.LastBatteryUseEnd;
+                _window = new Window
+                {
+                    Start = now, Source = outage ? "outage" : "test", Rest = rest, Nominal = r.NominalBatteryVoltage,
+                    RestHours = lastUse > 0 ? (Now() - lastUse) / 3600000.0 : -1
+                };
+            }
             if (_window.Done) return;
 
             double age = (now - _window.Start).TotalSeconds;
             double end = _window.Source == "test" ? 12 : 16;
-            // The UPS's readings lag a few seconds, so the lowest voltage in the window is the most settled value.
+            // The UPS's readings lag a few seconds, so the lowest values in the window are the most settled ones.
             if (age >= 2 && age <= end && v > 0 && r.LoadPercent.HasValue)
             {
-                if (v < _window.MinV) { _window.MinV = v; _window.LoadAtMin = r.LoadPercent.Value; }
-                _window.Count++;
+                _window.Volts.Add(v);
+                _window.Loads.Add(r.LoadPercent.Value);
                 double blocks = Math.Max(1, (_window.Nominal > 0 ? _window.Nominal : r.NominalBatteryVoltage) / 12.0);
                 if (r.UpsFailed || r.BatteryLow || v < CollapsePerBlock * blocks) _window.Failed = true;
             }
             if (age > end) Finish(_window, s);
         }
 
+        /// <summary>Median charging voltage over the last 10 minutes on mains (0 if there is none).</summary>
+        private double RestVoltage(DateTime now)
+        {
+            while (_restSamples.Count > 0 && (now - _restSamples.Peek().Key).TotalMinutes > RestWindowMinutes) _restSamples.Dequeue();
+            return _restSamples.Count == 0 ? 0 : Median(_restSamples.Select(p => p.Value));
+        }
+
         private void Finish(Window w, AppSettings s)
         {
             w.Done = true;
-            if (w.Count == 0 || w.Rest <= 0 || w.MinV > w.Rest - 0.3)
+            lock (_lock) { _state.LastBatteryUseEnd = Now(); Save(); }
+
+            // Median of the three lowest readings: settled, but one odd reading can't decide the result.
+            double loaded = w.Volts.Count == 0 ? 0 : Median(w.Volts.OrderBy(x => x).Take(3));
+            if (w.Volts.Count == 0 || w.Rest <= 0 || loaded > w.Rest - 0.3)
             {
                 if (w.Source == "test")
                     _events.Add("battery_test", "warning", "Battery test gave no reading", "The UPS did not seem to run on battery during the test. Try again later.");
@@ -158,13 +221,15 @@ namespace CrownUps.Service
             {
                 Time = Now(),
                 Source = w.Source,
-                LoadPercent = Math.Round(w.LoadAtMin, 1),
-                LoadedVoltage = Math.Round(w.MinV, 2),
+                LoadPercent = Math.Round(Median(w.Loads), 1),
+                LoadedVoltage = Math.Round(loaded, 2),
                 RestVoltage = Math.Round(w.Rest, 2),
                 NominalVoltage = w.Nominal,
-                Samples = w.Count,
+                Samples = w.Volts.Count,
                 Failed = w.Failed,
-                Method = CurrentMethod
+                Method = CurrentMethod,
+                RestHours = w.RestHours < 0 ? -1 : Math.Round(w.RestHours, 1),
+                Comparable = w.RestHours < 0 || w.RestHours >= RestHoursNeeded
             };
             lock (_lock)
             {
@@ -178,6 +243,9 @@ namespace CrownUps.Service
             if (m.Failed)
                 _events.Add("battery_test", "critical", (w.Source == "test" ? "Battery test failed" : "Battery collapsed during the power cut") + ": replace the battery",
                     text + ". The battery could not hold its voltage.");
+            else if (w.Source == "test" && !m.Comparable)
+                _events.Add("battery_test", "info", "Battery test passed", text +
+                    $". Not used for the health score: the battery was used {m.RestHours:0.#} hours before, and needs {RestHoursNeeded:0} hours on mains to compare fairly.");
             else if (w.Source == "test")
                 _events.Add("battery_test", "info", "Battery test passed", text + (summary.HealthPercent.HasValue ? $", health {summary.HealthPercent}%." : "."));
             CheckVerdict(s, summary);
@@ -232,8 +300,6 @@ namespace CrownUps.Service
             public object[] Measurements { get; set; }
         }
 
-        private const int CurrentMethod = 2;
-
         private static double Drop(BatteryMeasurement m)
         {
             if (m.RestVoltage > m.LoadedVoltage + 0.1) return m.RestVoltage - m.LoadedVoltage;
@@ -245,7 +311,7 @@ namespace CrownUps.Service
         {
             // Grows with internal resistance: the voltage drop from the charging (float) voltage just before the
             // battery took the load, per unit of current (current ~ load / voltage). Rated watts cancel out when
-            // two measurements are compared, and the float voltage is set by the UPS charger, so it is stable.
+            // two measurements are compared. The float voltage is the median of the last 10 minutes on mains.
             return Drop(m) * m.LoadedVoltage / Math.Max(5, m.LoadPercent);
         }
 
@@ -264,6 +330,8 @@ namespace CrownUps.Service
             DateTime installed = DateTime.TryParseExact(s.BatteryInstalledDate ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime d) ? d : DateTime.Now.Date;
             long installedMs = new DateTimeOffset(installed).ToUnixTimeMilliseconds();
             var ms = st.Measurements.Where(m => m.Time >= installedMs && m.Method == CurrentMethod).ToList();
+            // Only measurements taken after a long enough rest on mains are compared with each other.
+            var usable = ms.Where(m => m.Comparable && !m.Failed).OrderBy(m => m.Time).ToList();
             double ageDays = Math.Max(0, (DateTime.Now - installed).TotalDays);
             double lifeDays = s.BatteryExpectedLifeYears * 365.25;
 
@@ -283,10 +351,10 @@ namespace CrownUps.Service
             };
 
             // Health from the newest kind of measurement, compared with the first ones of the same kind.
-            var latest = ms.Where(m => !m.Failed).OrderBy(m => m.Time).LastOrDefault();
+            var latest = usable.LastOrDefault();
             if (latest != null)
             {
-                var same = ms.Where(m => m.Source == latest.Source && !m.Failed).OrderBy(m => m.Time).ToList();
+                var same = usable.Where(m => m.Source == latest.Source).ToList();
                 double baseline = Median(same.Take(3).Select(Index));
                 double current = Median(same.Skip(Math.Max(0, same.Count - 3)).Select(Index));
                 if (same.Count > 3) current = Median(same.Skip(Math.Max(3, same.Count - 3)).Select(Index));
@@ -311,29 +379,33 @@ namespace CrownUps.Service
                 if ((sum.HealthPercent ?? 100) < 80) sum.Reasons.Add($"The battery is ageing: health {sum.HealthPercent}% of its first measurements.");
                 if (ageDays >= lifeDays - 182) sum.Reasons.Add("The battery is within 6 months of its expected life. Plan a replacement.");
             }
-            else if (ms.Count == 0)
+            else if (usable.Count == 0)
             {
                 sum.Verdict = "unknown"; sum.Label = "Not measured yet"; sum.Severity = "info";
-                sum.Reasons.Add("Run a battery test, or wait for the automatic test or a power cut, to take the first measurement.");
+                sum.Reasons.Add(ms.Count == 0
+                    ? "Run a battery test, or wait for the automatic test or a power cut, to take the first measurement."
+                    : $"Measured only shortly after the battery had been used, so not yet comparable. A test after {RestHoursNeeded:0} hours on mains " +
+                      "(such as the automatic one) takes the first comparable measurement.");
             }
             else
             {
                 sum.Verdict = "good"; sum.Label = "Good"; sum.Severity = "good";
-                sum.Reasons.Add(ms.Count(m => m.Source == latest?.Source && !m.Failed) <= 1
+                sum.Reasons.Add(usable.Count(m => m.Source == latest?.Source) <= 1
                     ? "First measurement taken: it is the baseline later measurements are compared with."
                     : "The battery holds its voltage under load as well as when first measured.");
             }
 
             var baselines = new Dictionary<string, double>();
-            foreach (var g in ms.Where(m => !m.Failed).GroupBy(m => m.Source))
-                baselines[g.Key] = Median(g.OrderBy(m => m.Time).Take(3).Select(Index));
+            foreach (var g in usable.GroupBy(m => m.Source))
+                baselines[g.Key] = Median(g.Take(3).Select(Index));
             sum.Measurements = ms.OrderByDescending(m => m.Time).Take(100).Select(m =>
             {
-                int? relative = !m.Failed && baselines.TryGetValue(m.Source, out double b) ? (int?)Math.Round(Math.Min(100, 100 * b / Index(m))) : null;
+                int? relative = m.Comparable && !m.Failed && baselines.TryGetValue(m.Source, out double b) ? (int?)Math.Round(Math.Min(100, 100 * b / Index(m))) : null;
                 return (object)new Dictionary<string, object>
                 {
                     ["Time"] = m.Time, ["Source"] = m.Source, ["LoadPercent"] = m.LoadPercent, ["LoadedVoltage"] = m.LoadedVoltage,
-                    ["RestVoltage"] = m.RestVoltage, ["Drop"] = Math.Round(Drop(m), 2), ["Failed"] = m.Failed, ["HealthPercent"] = relative
+                    ["RestVoltage"] = m.RestVoltage, ["Drop"] = Math.Round(Drop(m), 2), ["Failed"] = m.Failed, ["HealthPercent"] = relative,
+                    ["Comparable"] = m.Comparable, ["RestHours"] = m.RestHours
                 };
             }).ToArray();
             return sum;

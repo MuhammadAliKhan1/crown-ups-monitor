@@ -55,17 +55,32 @@ that anyone with a Crown / Megatec UPS can use. **Windows only** for now.
 ```
 UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, auto start, restarts on failure)
                    Engine: poll every PollSeconds (2 s) -> evaluate -> shutdown.exe; history; events; battery health
-                   ApiServer: HttpListener http://localhost:47815/ (loopback only) + serves www/
-                        ^ HTTP (+ X-CrownUPS-Token header for changes)
-                 CrownUPS.exe (tray, per user, WinForms + WebView2) -> window shows the dashboard from the service
+                   ApiServer: HttpListener http://localhost:47815/ (loopback only, READ-ONLY) + serves www/
+                   ControlServer: named pipe \\.\pipe\CrownUPS.Control.<port>, the ONLY way to change anything;
+                                  accepts only an elevated administrator (Windows identifies the caller)
+                        ^ HTTP reads            ^ pipe: one JSON line each way
+                 CrownUPS.exe (tray, per user, WinForms + WebView2) -> window shows the dashboard from the service.
+                   A change from the page -> postMessage to the tray -> tray starts "CrownUPS.exe --control <base64> --reply <pipe>"
+                   with Verb=runas (UAC prompt) -> that elevated copy sends it over the control pipe and returns the answer
+                   over a private reply pipe. If the tray itself is elevated it sends directly.
 ```
+
+### Security model (settled 2026-12-10, owner's choice: every change needs approval)
+
+- Every change (settings, `beeper.toggle`, `test.quick`, `test.cancel`) needs Windows administrator approval. Standard users get a read-only dashboard.
+- The service decides, not the client: `ControlServer` reads the request, then `RunAsClient` + `WindowsPrincipal.IsInRole(Administrator)`
+  (false for a UAC-filtered token). Refusals → `security` event (max one a minute). Accepted changes → event with account and old → new values.
+- No shared secret any more: `api.token` is deleted by the service on start. HTTP POST returns 403.
+- The client checks the pipe owner is SYSTEM or Administrators before sending (anti-squatting). A dev run (`--data`) also accepts a pipe
+  owned by the current user. All pipe clients use `TokenImpersonationLevel.Identification`.
+- Pipe ACL: Authenticated Users read/write (connect), SYSTEM / Administrators / the service account full (only they can add instances).
 
 - **Target .NET Framework 4.8** (ships with Windows, patched by Windows Update; installer ~2.2 MB). Built with the .NET 10 SDK.
   Language: C# `latest` on net48, so no `Math.Clamp`, no `string.Contains(char)`, no records or `init`. JSON uses `JavaScriptSerializer` (System.Web.Extensions); no NuGet JSON package.
 - Only NuGet dependency: `Microsoft.Web.WebView2` (tray). x64 only.
-- Data: `C:\ProgramData\CrownUPS\` holds `settings.json`, `api.token`, `api.port`, `battery.json`, `logs\events.log`, `logs\service.log`,
+- Data: `C:\ProgramData\CrownUPS\` holds `settings.json`, `api.port`, `battery.json`, `logs\events.log`, `logs\service.log`,
   and `history\yyyy-MM-dd.csv`. The service sets the folder ACL to SYSTEM and Administrators full control, Users read
-  (the tray needs to read the token).
+  (the tray reads `api.port`). `api.token` (used up to 1.1.3) is deleted on start.
 
 ### Code map
 
@@ -75,25 +90,30 @@ UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, a
 | `src/CrownUps.Core/Transport/` | `UsbHidTransport` (Krauler string indexes, "UPS No Ack" retry, action commands sent **once**), `SerialTransport` (2400 8N1, DTR on / RTS off), `TransportFactory` (never probes COM ports on its own) |
 | `src/CrownUps.Core/Protocol/` | `MegatecCommand` (text + USB index), `MegatecParser` (Q1/F/I), `BatteryEstimator` (NUT-style 10.4–13.0 V per 12 V block) |
 | `src/CrownUps.Core/Settings/AppSettings.cs` | All settings, defaults, and clamping in `Apply()` |
-| `src/CrownUps.Service/Engine.cs` | Poll loop, connect/reconnect (3 failures means comm lost), power-cut timer, shutdown/cancel, overload events, auto battery test, commands (allow-list) |
+| `src/CrownUps.Service/Engine.cs` | Poll loop, connect/reconnect (3 failed polls and ≥ 5 s without a reading means comm lost), 0.5 s polling while a battery measurement runs, power-cut timer, shutdown/cancel, overload events, auto battery test, commands (allow-list) |
 | `src/CrownUps.Service/BatteryHealth.cs` | Health measurements and verdict (see below) |
-| `src/CrownUps.Service/ApiServer.cs` | Routes, token check (constant-time), Origin check, CSP and security headers, static files with path-traversal guard |
+| `src/CrownUps.Service/ApiServer.cs` | Read-only routes, CSP and security headers, static files with path-traversal guard; POST → 403 |
+| `src/CrownUps.Service/ControlServer.cs` | `ControlServer` (pipe listener, identifies the caller) and `ControlHandler` (admin check, settings/commands, events) |
+| `src/CrownUps.Core/Control/ControlChannel.cs` | Pipe name, message framing (one JSON line, max 64 KB), client `Send` with the owner check, server pipe ACL |
+| `src/CrownUps.Tray/AdminApproval.cs` | UAC flow: starts the elevated `--control` copy, reply pipe, `RunHelper` |
 | `src/CrownUps.Service/HistoryStore.cs` / `EventStore.cs` | 24 h in memory + daily CSV / event log. Event ids are saved as a 7th column of `events.log` so they keep growing across restarts (the tray detects new events by id); the log rotates to `events.log.1` at 1 MB |
 | `src/CrownUps.Service/ServiceSetup.cs` | `--install` / `--uninstall` through `sc.exe` (used by the installer) |
-| `src/CrownUps.Tray/` | `TrayContext` (icon, menu, 2 s polling, toasts via `NotifyIcon.ShowBalloonTip`), `DashboardForm` (WebView2, dark title bar via DWM, hide-to-tray, token injected only on own origin, external links open in the browser), `IconFactory`, `StartupRegistration` (HKCU Run; `CrownUPS.exe --set-startup on` or `off` sets it and exits) |
+| `src/CrownUps.Tray/` | `TrayContext` (icon, menu, 2 s polling, toasts via `NotifyIcon.ShowBalloonTip`), `DashboardForm` (WebView2, dark title bar via DWM, hide-to-tray, `control` web messages from its own origin go to `AdminApproval`, external links open in the browser), `IconFactory`, `StartupRegistration` (HKCU Run; `CrownUPS.exe --set-startup on` or `off` sets it and exits) |
 | `www/index.html` | Whole dashboard (single file, vanilla JS/SVG, no external resources). Pages: Dashboard, History, Battery, Events, Settings, UPS Details. Deep links `#history` etc. |
 | `installer/CrownUPS.iss` | Inno Setup: service install, Start menu folder plus Uninstall, start-at-sign-in task (runs `CrownUPS.exe --set-startup on` as the signed-in user, not the elevated account; the uninstaller removes the entry of the account running it), WebView2 check, asks before deleting ProgramData on uninstall |
 | `build.ps1` | `dotnet publish` both apps to `build\app`, trims, adds licenses, runs ISCC to `dist\` |
 | `tools/make-icon.ps1` | Generates `assets/app.ico` and `assets/logo.png` |
 | `.github/workflows/` | `build.yml` (job `build`: unit tests, build, checksums, read-only token; job `release`, tags only: provenance attestation and release, the only job with write access), `codeql.yml`, `scorecard.yml`. All actions **pinned to commit SHAs**; Inno Setup pinned to a Chocolatey version (update by hand) |
-| `tests/CrownUps.Tests/` | xUnit tests: parser, charge estimate, settings, event store, and the shutdown engine against a fake UPS / `shutdown.exe` / clock |
+| `tests/CrownUps.Tests/` | xUnit tests: parser, charge estimate, settings, event store, the shutdown engine against a fake UPS / `shutdown.exe` / clock, battery health method 3, the control handler (admin check) and the real control pipe (the test process is refused unless elevated; CI runners are elevated, so CI covers the accepted path) |
 | `docs/PROTOCOL.md`, `docs/COMPATIBILITY.md` | Protocol notes / tested UPS list (community PRs welcome) |
 
 ### API (http://localhost:47815)
 
 GET `/api/status` (everything: reading, rating, info, shutdown state, settings, battery summary, lastEventId) · `/api/history?minutes=` ·
 `/api/events?after=&max=` · `/api/settings` · `/api/battery` · `/api/serial-ports` · `/api/usb-devices` · `/api/history.csv?date=`.
-POST (needs header `X-CrownUPS-Token`): `/api/settings` (partial JSON of AppSettings keys), `/api/command` `{"command": "beeper.toggle" | "test.quick" | "test.cancel"}`.
+No changes over HTTP (POST → 403). Changes go over the control pipe: `{"op":"settings","values":{...partial AppSettings...}}` or
+`{"op":"command","command":"beeper.toggle"}` (also `test.quick`, `test.cancel`). Reply: `{"ok":true,...}` or `{"ok":false,"error":"...","denied":true}`.
+In the page, `post(path, body)` maps onto this via `control()` → `postMessage({type:'control'})` → `controlResult`.
 
 ### Shutdown logic (Engine.Evaluate)
 
@@ -109,19 +129,24 @@ the timer keeps running.
   `test.quick` is refused during a power cut.
 - All of this is covered by `tests/CrownUps.Tests/ServiceTests.cs` (engine with a fake UPS, fake `shutdown.exe` and a test clock).
 
-### Battery health (BatteryHealth.cs, Method = 2)
+### Battery health (BatteryHealth.cs, Method = 3, settled 2026-12-10)
 
-- During a test or power cut, record the **lowest** total battery voltage between 2 s and 12 s (test) or 16 s (outage), the load at that moment,
-  and the float voltage just before.
-- Index = (float − lowest) × lowest ÷ load%. Health % = median of the first 3 measurements ÷ median of the latest 3, per source (test / outage).
+- Rest (float) voltage = **median of the last 10 min on mains** (it wanders 27.0–27.5 V; not recorded right after a test).
+- During a test or power cut the engine polls every **0.5 s**; between 2 s and 12 s (test) or 16 s (outage) the loaded voltage is the
+  **median of the 3 lowest** readings, load = median load.
+- **Comparable** only if the battery had ≥ 12 h on mains since its last use (`LastBatteryUseEnd`; unknown counts as rested). Real data:
+  two tests an hour apart on the new battery gave 1.9 V and 2.5 V drops. Non-comparable ones are shown as "Not compared", but a collapse always counts.
+- Index = (rest − loaded) × loaded ÷ load%. Health % = median of the first 3 comparable measurements ÷ median of the latest 3, per source (test / outage).
+- The UPS always reports 29 °C, so no temperature correction is possible.
 - Verdict:
   - **Replace now:** latest measurement collapsed (< 10.5 V per block, or a fault / low-battery flag).
   - **Replace soon:** health < 60, or age ≥ expected life.
   - **Fair:** health < 80, or within 6 months of expected life.
-  - **Good:** otherwise. **Not measured yet:** no measurements.
-- Measurements before `BatteryInstalledDate`, or with `Method != 2`, are ignored. The first formula (Method 1, an OCV reference) was discarded
-  because float surface charge made the drop look like almost nothing.
-- Owner's baseline: 2026-12-07, 27.5 → 25.6 V at 40% load (1.9 V drop), health 100%.
+  - **Good:** otherwise. **Not measured yet:** no comparable measurements.
+- Measurements before `BatteryInstalledDate`, or with `Method != 3`, are ignored (kept in `battery.json`). Method 1 (an OCV reference) was
+  discarded because float surface charge made the drop look like almost nothing; Method 2 (single lowest reading, single float reading,
+  no rest rule) was too noisy. When no Method-3 measurement exists, `EnsureTestSchedule` makes the auto test due within an hour and logs a one-time note.
+- Owner's Method-2 readings (2026-12-07, kept for reference): 27.5 → 25.6 V and, an hour later, 27.3 → 24.8 V, both at ~40% load.
 - Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, 10:00–20:00 local, ≥ 10 min after the last test.
 
 ## Build, run and test
@@ -147,7 +172,7 @@ src\CrownUps.Service\bin\Release\net48\CrownUpsService.exe --console --dry-run -
 src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 ```
 - To preview dashboard changes without rebuilding: copy `www\*` into `src\CrownUps.Service\bin\Release\net48\www\`; the dev service serves it live.
-- In a plain browser the page is read-only (no token); inside the tray app the token is injected.
+- In a plain browser the page is read-only; inside the tray app every change brings up the UAC prompt (in a dev run too: the elevated copy gets `--data`, and the dev service must be started from the same account).
 - Screenshots for the README: headless Edge against `http://localhost:47815/#dashboard` (or `#history`, `#battery`) with `--window-size=1600,1000 --virtual-time-budget=8000`.
 - Installing a new build locally needs a **UAC prompt** (the owner must click Yes). Upgrades stop the service and tray, replace files, and restart the service.
 - Unit tests (xUnit, net48): `dotnet test tests\CrownUps.Tests -c Release`. CI runs them before building. The service project
@@ -172,10 +197,14 @@ Released so far: v1.1.2, v1.1.3.
 - Anonymous GitHub API: 60 requests per hour. Use public web pages (`/releases/expanded_assets/<tag>`) when rate-limited.
 - `NotifyIcon.Text` max 63 chars on .NET Framework (throws otherwise). Truncated in `TrayContext.SetText`.
 - The `HttpListener` prefix `http://localhost:<port>/` works without admin and gives DNS-rebinding protection for free.
+- Named pipes: `RunAsClient` (caller identity) only works **after** the server has read data from the pipe. The server must
+  `WaitForPipeDrain()` before closing, or the client gets a broken pipe instead of the reply.
+- A second server instance of a pipe needs "create instance" rights in the pipe's ACL: the dev service (not SYSTEM) adds its own account.
+- No Python on this PC; Git Bash `sed` treats `\)` as a group in basic regex, so prefer the Edit tool for text with brackets.
 
 ## Backlog / ideas (not started)
 
-- More unit tests: `BatteryHealth` measurements and verdicts, `HistoryStore`, `ApiServer` (token/origin checks, path guard).
+- More unit tests: `BatteryHealth` measurements and verdicts, `HistoryStore`, `ApiServer` (path guard, POST refused), `AdminApproval` reply pipe.
 - Runtime-remaining estimate from the voltage slope during an outage (the UPS doesn't report runtime).
 - Optional "turn UPS output off after Windows shuts down" (`S<n>R<m>`): only sensible over RS-232; the USB chip's delay is unknown. Owner was told it's risky; don't add without discussion.
 - Confirm the alarm toggle actually mutes the beep (needs a power cut or test and listening).

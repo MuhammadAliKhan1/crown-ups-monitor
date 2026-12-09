@@ -121,14 +121,6 @@ namespace CrownUps.Tray
             core.Settings.IsPasswordAutosaveEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = _owner.DevTools;
 
-            // Give the page the token for changing settings - only on the service's own origin.
-            string token = _owner.Api.Token;
-            if (!string.IsNullOrEmpty(token))
-            {
-                await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                    $"if (location.origin === {Json.Serialize(_origin)}) {{ window.CROWNUPS_TOKEN = {Json.Serialize(token)}; }}");
-            }
-
             core.NavigationStarting += (s, e) =>
             {
                 if (IsOwnOrigin(e.Uri) || e.Uri.StartsWith("data:", StringComparison.Ordinal) || e.Uri == "about:blank") return;
@@ -169,7 +161,22 @@ namespace CrownUps.Tray
                 case "testNotification":
                     _owner.Notify("Test notification", "Crown UPS Monitor notifications are working.", ToolTipIcon.Info);
                     break;
+                case "control":
+                    // A change from the page (settings, alarm, battery test): needs administrator approval.
+                    if (msg.Obj("request") is IDictionary<string, object> request)
+                        RunControl(Convert.ToInt64(msg.Num("id") ?? 0), Json.Serialize(request));
+                    break;
             }
+        }
+
+        private async void RunControl(long id, string requestJson)
+        {
+            string reply = await System.Threading.Tasks.Task.Run(() => AdminApproval.Send(_owner.Api, requestJson));
+            object answer;
+            try { answer = Json.Deserialize(reply); } catch { answer = null; }
+            if (!(answer is IDictionary<string, object>))
+                answer = new Dictionary<string, object> { ["ok"] = false, ["error"] = "Unexpected answer from the service." };
+            if (!IsDisposed) PostJson(new Dictionary<string, object> { ["type"] = "controlResult", ["id"] = id, ["reply"] = answer });
         }
 
         public void SendPrefs()

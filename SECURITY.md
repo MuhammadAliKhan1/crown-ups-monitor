@@ -20,9 +20,11 @@ A fix is released as soon as it is ready, and you are credited in the advisory u
 
 | Area | How it is protected |
 |---|---|
-| Local API (`http://localhost:47815`) | Bound to loopback via HTTP.sys with a `localhost` prefix, so requests for any other host name are rejected (blocks DNS rebinding) |
-| Who can change settings | Every local user can read the token, so that each user's tray app can change settings. This is deliberate: it means any program running on the PC, under any account, can also change settings (for example turn automatic shutdown off) or start a battery test. It cannot do anything else, and cannot reach the UPS output-off commands, which don't exist in the app |
-| Changing settings / sending UPS commands | Requires a random 256-bit token from `C:\ProgramData\CrownUPS\api.token`; compared in constant time; browser requests from other origins are refused |
+| Local API (`http://localhost:47815`) | **Read-only.** Bound to loopback via HTTP.sys with a `localhost` prefix, so requests for any other host name are rejected (blocks DNS rebinding). It cannot change anything |
+| Changing settings / sending UPS commands | **Needs Windows administrator approval (UAC), every time.** Changes go over a local named pipe owned by the service. Windows tells the service which account is calling, and the service accepts only an administrator with approval (an elevated process). Standard users and programs running without approval, including in an administrator's own session, are refused. There is no shared password to steal |
+| Refused attempts | Logged in the event list with the Windows account that tried (at most one event a minute). Every accepted change is logged with the account and the old → new values |
+| Impersonating the service | Before sending a change, the app checks that the pipe is owned by SYSTEM or Administrators, so a program that grabbed the pipe name while the service was stopped never receives it. Pipes are opened at identification level, so the other end can't act as the approved process |
+| Stopping or removing protection | The service, its files and its data folder can only be stopped or changed by administrators (standard users can only read) |
 | Data folder | `C:\ProgramData\CrownUPS` is writable only by SYSTEM and Administrators; standard users can read |
 | UPS commands | Allow-list of three safe commands (alarm toggle, 10-second test, cancel test). No code path can switch the UPS output off |
 | Dashboard page | Strict Content-Security-Policy, no third-party scripts or network requests; all values HTML-escaped |

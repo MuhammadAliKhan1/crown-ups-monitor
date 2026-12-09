@@ -24,6 +24,8 @@ namespace CrownUps.Service
         internal const int ShutdownRetrySeconds = 30;
         /// <summary>A UPS test bit that stays on longer than this is not trusted (a real power cut could hide behind it).</summary>
         internal const int MaxTestSeconds = 60;
+        /// <summary>Poll interval while a battery measurement is running.</summary>
+        internal const int FastPollMs = 500;
 
         private readonly SettingsStore _settings;
         private readonly EventStore _events;
@@ -44,6 +46,7 @@ namespace CrownUps.Service
         private IUpsTransport _transport;
         private DateTime _nextConnectUtc = DateTime.MinValue;
         private int _failCount;
+        private DateTime _lastReadingUtc = DateTime.MinValue;
         private int _connectFailures;
         private bool _everConnected;
         private bool _commLost;
@@ -146,8 +149,11 @@ namespace CrownUps.Service
                 {
                     ServiceLog.Write("Monitor loop error: " + ex);
                 }
-                int wait = s.PollSeconds * 1000 - (int)(DateTime.UtcNow - started).TotalMilliseconds;
-                _stop.WaitOne(Math.Max(200, wait));
+                // Poll every half second while a battery test or the start of a power cut is measured, for a steadier result.
+                bool measuring = _battery.Measuring || (_utcNow() - _testStartedUtc).TotalSeconds < 25;
+                int interval = measuring ? FastPollMs : s.PollSeconds * 1000;
+                int wait = interval - (int)(DateTime.UtcNow - started).TotalMilliseconds;
+                _stop.WaitOne(Math.Max(measuring ? 100 : 200, wait));
             }
         }
 
@@ -172,12 +178,14 @@ namespace CrownUps.Service
                         reading = MegatecParser.ParseStatus(reply, _nominalBatteryVoltage, new DateTimeOffset(now).ToUnixTimeMilliseconds());
                         _failCount = 0;
                         _lastError = null;
+                        _lastReadingUtc = now;
                     }
                     catch (Exception ex)
                     {
                         _failCount++;
                         _lastError = ex.Message;
-                        if (_failCount >= 3) Disconnect(ex.Message);
+                        // 3 failed polls, and at least 5 seconds without a reading (polls are faster while measuring).
+                        if (_failCount >= 3 && (now - _lastReadingUtc).TotalSeconds >= 5) Disconnect(ex.Message);
                     }
                 }
             }
@@ -527,7 +535,8 @@ namespace CrownUps.Service
         }
 
         /// <summary>Runs one of the safe dashboard commands. Returns a short description.</summary>
-        public string ExecuteCommand(string name)
+        /// <param name="by">Windows account that sent it (shown in the event list).</param>
+        public string ExecuteCommand(string name, string by = null)
         {
             MegatecCommand cmd;
             string title;
@@ -554,7 +563,7 @@ namespace CrownUps.Service
                 _transport.Send(cmd);
             }
             if (cmd == MegatecCommand.TestQuick) _battery.MarkTestStarted();
-            _events.Add("command", "info", title, "Sent from the dashboard.");
+            _events.Add("command", "info", title, string.IsNullOrEmpty(by) ? "Sent from the dashboard." : $"Sent from the dashboard by {by}.");
             return title;
         }
 

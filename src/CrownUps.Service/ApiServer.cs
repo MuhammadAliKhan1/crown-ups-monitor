@@ -5,7 +5,6 @@ using System.IO;
 using System.IO.Ports;
 using System.Linq;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using CrownUps.Core.Hid;
@@ -15,16 +14,14 @@ using CrownUps.Core.Util;
 namespace CrownUps.Service
 {
     /// <summary>
-    /// Local HTTP API and dashboard host on http://localhost:PORT/ (loopback only).
-    /// Reading is open to local programs; changing settings or sending UPS commands needs the token
-    /// in %ProgramData%\CrownUPS\api.token (readable by local users, writable only by SYSTEM/Administrators).
+    /// Local HTTP API and dashboard host on http://localhost:PORT/ (loopback only). Read-only: changing settings or sending
+    /// UPS commands goes through the control pipe (<see cref="ControlServer"/>), which needs administrator approval.
     /// </summary>
     public sealed class ApiServer : IDisposable
     {
         private readonly HttpListener _listener = new HttpListener();
         private readonly int _port;
         private readonly string _www;
-        private readonly string _token;
         private readonly Engine _engine;
         private readonly SettingsStore _settings;
         private readonly EventStore _events;
@@ -33,11 +30,10 @@ namespace CrownUps.Service
 
         private const string Csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-        public ApiServer(int port, string wwwDir, string token, Engine engine, SettingsStore settings, EventStore events, HistoryStore history)
+        public ApiServer(int port, string wwwDir, Engine engine, SettingsStore settings, EventStore events, HistoryStore history)
         {
             _port = port;
             _www = Path.GetFullPath(wwwDir).TrimEnd('\\') + "\\";
-            _token = token;
             _engine = engine;
             _settings = settings;
             _events = events;
@@ -103,10 +99,7 @@ namespace CrownUps.Service
                 }
                 else if (req.HttpMethod == "POST" && (path == "/api/settings" || path == "/api/command"))
                 {
-                    if (!Authorized(req)) { SendJson(ctx, 403, Error("Not allowed. Use the Crown UPS Monitor app to change settings.")); return; }
-                    var body = ReadBody(req);
-                    if (path == "/api/settings") PostSettings(ctx, body);
-                    else PostCommand(ctx, body);
+                    SendJson(ctx, 403, Error("Not allowed. Changes are made in the Crown UPS Monitor app and need administrator approval."));
                     return;
                 }
                 SendJson(ctx, 404, Error("Not found"));
@@ -116,51 +109,6 @@ namespace CrownUps.Service
                 ServiceLog.Write("API error: " + ex.Message);
                 try { SendJson(ctx, 500, Error("Server error")); } catch { }
             }
-        }
-
-        private bool Authorized(HttpListenerRequest req)
-        {
-            string origin = req.Headers["Origin"];
-            if (!string.IsNullOrEmpty(origin) && origin != $"http://localhost:{_port}") return false;
-            string given = req.Headers["X-CrownUPS-Token"] ?? "";
-            byte[] a = Encoding.UTF8.GetBytes(given), b = Encoding.UTF8.GetBytes(_token);
-            if (a.Length != b.Length) return false;
-            int diff = 0;
-            for (int i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
-            return diff == 0;
-        }
-
-        private static IDictionary<string, object> ReadBody(HttpListenerRequest req)
-        {
-            if (req.ContentLength64 > 65536) throw new InvalidDataException("Request too large");
-            using (var reader = new StreamReader(req.InputStream, Encoding.UTF8))
-                return Json.Deserialize(reader.ReadToEnd()) as IDictionary<string, object> ?? new Dictionary<string, object>();
-        }
-
-        private void PostSettings(HttpListenerContext ctx, IDictionary<string, object> body)
-        {
-            var changed = _settings.Update(body);
-            if (changed.Contains(nameof(AppSettings.BatteryInstalledDate)))
-                _events.Add("battery_health", "info", "Battery install date set", _settings.Current.BatteryInstalledDate + ". Health is now measured against this battery's own first readings.");
-            if (changed.Count > 0)
-            {
-                _events.Add("settings", "info", "Settings changed", string.Join(", ", changed));
-                if (changed.Any(k => k == nameof(AppSettings.Connection) || k == nameof(AppSettings.SerialPort) || k == nameof(AppSettings.UsbDeviceIds)))
-                    _engine.Reconnect();
-            }
-            SendJson(ctx, 200, Json.Serialize(new { ok = true, changed, settings = _settings.Current }));
-        }
-
-        private void PostCommand(HttpListenerContext ctx, IDictionary<string, object> body)
-        {
-            string name = body.TryGetValue("command", out object c) ? Convert.ToString(c, CultureInfo.InvariantCulture) : null;
-            try
-            {
-                string result = _engine.ExecuteCommand(name);
-                SendJson(ctx, 200, Json.Serialize(new { ok = true, message = result }));
-            }
-            catch (ArgumentException ex) { SendJson(ctx, 400, Error(ex.Message)); }
-            catch (Exception ex) { SendJson(ctx, 503, Error(ex.Message)); }
         }
 
         private void SendCsv(HttpListenerContext ctx, string date)
@@ -214,21 +162,6 @@ namespace CrownUps.Service
             r.ContentLength64 = body.Length;
             r.OutputStream.Write(body, 0, body.Length);
             r.OutputStream.Close();
-        }
-
-        /// <summary>Creates a random API token if none exists.</summary>
-        public static string EnsureToken(string path)
-        {
-            if (File.Exists(path))
-            {
-                string existing = File.ReadAllText(path).Trim();
-                if (existing.Length >= 32) return existing;
-            }
-            var bytes = new byte[32];
-            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
-            string token = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
-            File.WriteAllText(path, token);
-            return token;
         }
     }
 }

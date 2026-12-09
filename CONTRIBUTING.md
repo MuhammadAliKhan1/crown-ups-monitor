@@ -41,6 +41,9 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 Please keep these properties when changing things:
 
 - **Safety first.** No code path may switch the UPS output off, and shutdown logic must keep working when the dashboard or tray app is closed.
+- **Every change needs administrator approval.** Settings and UPS commands only go through the service's control pipe, which checks
+  with Windows that the caller is an approved administrator. Don't add another way to change things (for example an HTTP endpoint).
+  In a dev run, saving a setting shows the Windows approval prompt too.
 - **No new runtime dependencies** unless really needed. The app targets .NET Framework 4.8, which ships with Windows.
 - **The dashboard stays offline.** No CDNs, fonts or scripts from the internet; the Content-Security-Policy blocks them anyway.
 - **Shutdown and protocol changes come with a test** in `tests/CrownUps.Tests`. The engine runs there against a pretend UPS,

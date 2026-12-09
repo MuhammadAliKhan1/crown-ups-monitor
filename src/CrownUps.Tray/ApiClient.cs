@@ -13,7 +13,15 @@ namespace CrownUps.Tray
     {
         private readonly AppPaths _paths;
 
-        public ApiClient(AppPaths paths) { _paths = paths; }
+        /// <param name="dataDir">Data folder of a development run (--data), or null for the installed service.</param>
+        public ApiClient(string dataDir)
+        {
+            DataDir = string.IsNullOrWhiteSpace(dataDir) ? null : dataDir;
+            _paths = new AppPaths(DataDir);
+        }
+
+        /// <summary>Set for a development run; null for the installed service.</summary>
+        public string DataDir { get; }
 
         public int Port
         {
@@ -31,16 +39,6 @@ namespace CrownUps.Tray
         }
 
         public string Origin => "http://localhost:" + Port.ToString(CultureInfo.InvariantCulture);
-
-        /// <summary>The token that allows changing settings; null if this user cannot read it.</summary>
-        public string Token
-        {
-            get
-            {
-                try { return File.Exists(_paths.TokenFile) ? File.ReadAllText(_paths.TokenFile).Trim() : null; }
-                catch { return null; }
-            }
-        }
 
         public IDictionary<string, object> GetStatus() => Get("/api/status") as IDictionary<string, object>;
 

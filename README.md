@@ -88,8 +88,8 @@ Every power event in an event log, plus daily CSV files (kept 30 days by default
 <td valign="top">
 
 **🛡️ Safe by design**<br>
-Only three harmless UPS commands exist: alarm toggle, 10-second test and cancel test. Local-only API, token-protected changes,
-scanned by CodeQL. See [Security](#-security).
+Only three harmless UPS commands exist: alarm toggle, 10-second test and cancel test. Every change needs Windows administrator approval,
+and the code is scanned by CodeQL. See [Security](#-security).
 
 </td>
 </tr>
@@ -109,7 +109,7 @@ scanned by CodeQL. See [Security](#-security).
 
 1. Download **`CrownUPS-Setup-x.y.z.exe`** from the [latest release](https://github.com/MuhammadAliKhan1/crown-ups-monitor/releases/latest) and run it. It asks for admin rights to install the background service.
 2. Connect the UPS's USB cable. The tray icon turns **green** within a few seconds.
-3. Click the tray icon to open the dashboard. Defaults: shut down after **60 s** on battery, with a **10 s** warning.
+3. Click the tray icon to open the dashboard. Defaults: shut down after **60 s** on battery, with a **10 s** warning. Changing a setting asks for administrator approval (the Windows "Yes / No" prompt).
 
 > [!TIP]
 > **Test it once:** save your work and unplug the UPS from the wall. The dashboard counts down, and Windows shuts down. Plug the UPS back in and start the PC.
@@ -145,7 +145,7 @@ or open a [compatibility report](https://github.com/MuhammadAliKhan1/crown-ups-m
 flowchart LR
     UPS["UPS<br/>MEC0003 USB chip"] -- "USB HID<br/>(in-box driver)" --> SVC
     subgraph PC["Your Windows PC"]
-        SVC["CrownUpsService.exe<br/>Windows service"] -- "localhost:47815<br/>+ token" --> TRAY["CrownUPS.exe<br/>tray app + dashboard"]
+        SVC["CrownUpsService.exe<br/>Windows service"] -- "localhost:47815 (read-only)<br/>+ control pipe (admin approval)" --> TRAY["CrownUPS.exe<br/>tray app + dashboard"]
         SVC -- "shutdown.exe" --> WIN["Windows<br/>safe shutdown"]
         SVC --> DATA[("ProgramData\CrownUPS<br/>settings · events · history · battery")]
     end
@@ -185,7 +185,7 @@ flowchart LR
 - **Code scanning:** [CodeQL](https://github.com/MuhammadAliKhan1/crown-ups-monitor/security/code-scanning) (`security-extended` rules) checks the C#, JavaScript and workflow code on every push and weekly.
 - **Supply chain:** [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/MuhammadAliKhan1/crown-ups-monitor) rates the project's practices, every GitHub Action is pinned to a commit, and Dependabot watches dependencies.
 - **Releases:** built by GitHub Actions from the tagged commit, with `SHA256SUMS.txt` and a signed [build provenance attestation](https://github.com/MuhammadAliKhan1/crown-ups-monitor/attestations).
-- **Runtime:** loopback-only API, random token for any change, read-only data folder for standard users, strict CSP, and no internet access needed.
+- **Runtime:** every change needs Windows administrator approval (checked by the service itself), read-only loopback API, read-only data folder for standard users, strict CSP, and no internet access needed.
 
 Found a vulnerability? Please report it **privately**. See [SECURITY.md](SECURITY.md).
 

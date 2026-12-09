@@ -101,7 +101,8 @@ namespace CrownUps.Core.Settings
             return changed;
         }
 
-        private string Describe(string name)
+        /// <summary>A setting's value as text (for event messages), or null for an unknown name.</summary>
+        public string Describe(string name)
         {
             var p = GetType().GetProperty(name);
             return p == null ? null : Convert.ToString(p.GetValue(this), CultureInfo.InvariantCulture);

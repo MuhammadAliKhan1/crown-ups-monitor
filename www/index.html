@@ -139,6 +139,8 @@ button.r:disabled { cursor: not-allowed; opacity: .55; }
 .btn-flat { background: #353535; border: 0; padding: 10px 18px; cursor: pointer; color: var(--ink); }
 .btn-flat:hover { background: #404040; }
 .btn-red:disabled, .btn-flat:disabled { opacity: .5; cursor: not-allowed; }
+svg.shield { width: 13px; height: 13px; fill: currentColor; stroke: none; vertical-align: -2px; margin-right: 6px; opacity: .85; flex: none; }
+.admin-hint { color: var(--ink-3); font-size: 12px; margin-left: 4px; }
 
 /* events */
 .events { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; background: var(--line); }
@@ -230,20 +232,20 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
 
           <div class="rows panel">
             <div class="rowi">
-              <div class="l"><div class="t">Automatic Shutdown <span class="help" title="Shuts Windows down cleanly when the power has been out for the set time.">?</span></div><div class="d">Turns Windows off safely during a power cut</div></div>
+              <div class="l"><div class="t" data-admin>Automatic Shutdown <span class="help" title="Shuts Windows down cleanly when the power has been out for the set time.">?</span></div><div class="d">Turns Windows off safely during a power cut</div></div>
               <div class="r"><span id="quickShutdownText">–</span><label class="toggle"><input type="checkbox" id="quickShutdown"><span></span></label></div>
             </div>
             <div class="rowi">
               <div class="l"><div class="t">Alarm Beep <span class="help" title="Switches the UPS alarm between muted and unmuted. The UPS does not report which state it is in; run a quick battery test and listen to check.">?</span></div><div class="d">Switch the power-cut beep between muted and unmuted</div></div>
-              <button class="r" data-cmd="beeper.toggle"><span>Mute / Unmute Alarm</span><svg class="ic" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
+              <button class="r" data-admin data-cmd="beeper.toggle"><span>Mute / Unmute Alarm</span><svg class="ic" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
             </div>
             <div class="rowi">
               <div class="l"><div class="t">Battery Test <span class="help" title="The UPS switches to battery for about 10 seconds. It does not trigger the automatic shutdown.">?</span></div><div class="d">Runs the UPS on battery for about 10 seconds</div></div>
-              <button class="r" data-cmd="test.quick" data-confirm="Run a quick battery test? The UPS switches to battery for about 10 seconds. This does not trigger the automatic shutdown."><span>Run Quick Test</span><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+              <button class="r" data-admin data-cmd="test.quick" data-confirm="Run a quick battery test? The UPS switches to battery for about 10 seconds. This does not trigger the automatic shutdown."><span>Run Quick Test</span><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
             </div>
             <div class="rowi">
               <div class="l"><div class="t">Cancel Battery Test</div><div class="d">Ends a test in progress</div></div>
-              <button class="r" data-cmd="test.cancel"><span>Cancel Test</span><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg></button>
+              <button class="r" data-admin data-cmd="test.cancel"><span>Cancel Test</span><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg></button>
             </div>
             <div class="result" id="cmdResult" role="status">Commands that could switch off power to your PC are deliberately not available.</div>
           </div>
@@ -290,8 +292,8 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
               <div class="cell"><div class="lbl">Health Score</div><div class="val countdown" id="bhScore">–</div><div class="sub">Compared with this battery's first measurements</div></div>
             </div>
             <div class="panel-foot">
-              <button id="bhReplaced">I Replaced the Battery</button>
-              <button class="red" id="bhTest">Run Battery Test <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
+              <button id="bhReplaced" data-admin>I Replaced the Battery</button>
+              <button class="red" id="bhTest" data-admin>Run Battery Test <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
             </div>
           </div>
           <div class="result" id="bhReasons" style="background:var(--panel)"></div>
@@ -333,7 +335,7 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
 
   <!-- ================= SETTINGS ================= -->
   <section class="page" id="page-settings">
-    <div class="banner info" id="readOnlyBanner" hidden>Settings are read-only in a web browser. Open <b>Crown UPS Monitor</b> from the tray icon to change them.</div>
+    <div class="banner info" id="readOnlyBanner" hidden>Settings are read-only in a web browser. Open <b>Crown UPS Monitor</b> from the tray icon to change them; every change needs administrator approval.</div>
     <form id="settingsForm" autocomplete="off">
       <div class="settings-group" id="grp-shutdown">
         <div class="sect-head"><h2>Automatic Shutdown</h2></div>
@@ -404,9 +406,10 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
       </div>
 
       <div class="savebar">
-        <button type="submit" class="btn-red" id="saveBtn">Save Settings</button>
+        <button type="submit" class="btn-red" id="saveBtn" data-admin>Save Settings</button>
         <button type="button" class="btn-flat" id="resetBtn">Undo Changes</button>
         <span class="msg" id="saveResult" role="status"></span>
+        <span class="admin-hint" id="adminHint" hidden>Saving asks Windows for administrator approval.</span>
       </div>
     </form>
 
@@ -448,8 +451,9 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
 'use strict';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const TOKEN = window.CROWNUPS_TOKEN || null;
 const desktop = !!(window.chrome && window.chrome.webview);
+// Changes are only possible inside the Crown UPS Monitor app, and each one needs Windows administrator approval.
+const CAN_CHANGE = desktop;
 
 const FLAGS = { OL: 'On mains', OB: 'On battery', LB: 'Low battery', AVR: 'Voltage regulation', BYPASS: 'Bypass', CAL: 'Battery test', FAULT: 'UPS fault', SD: 'Shutdown active' };
 const BITS = [
@@ -497,7 +501,28 @@ async function api(path, opts) {
   if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
 }
-const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CrownUPS-Token': TOKEN || '' }, body: JSON.stringify(body) });
+// Changes go to the app window, which asks Windows for administrator approval and passes them to the service.
+const pendingControl = new Map();
+let controlSeq = 0;
+function control(request) {
+  if (!desktop) return Promise.reject(new Error('Open the Crown UPS Monitor app to make changes.'));
+  return new Promise((resolve, reject) => {
+    const id = ++controlSeq;
+    pendingControl.set(id, { resolve, reject });
+    window.chrome.webview.postMessage({ type: 'control', id, request });
+  });
+}
+function onControlResult(m) {
+  const p = pendingControl.get(m.id);
+  if (!p) return;
+  pendingControl.delete(m.id);
+  const r = m.reply || {};
+  if (r.ok) p.resolve(r); else p.reject(new Error(r.error || 'Not changed.'));
+}
+const post = (path, body) => control(path === '/api/command' ? { op: 'command', command: body.command } : { op: 'settings', values: body });
+const SHIELD = '<svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><title>Needs administrator approval</title><path d="M12 2.5 4.5 5.5v6c0 4.6 3.2 8.6 7.5 10 4.3-1.4 7.5-5.4 7.5-10v-6z"/></svg>';
+document.querySelectorAll('[data-admin]').forEach(el =>
+  (el.querySelector('span') && el.tagName === 'BUTTON' ? el.querySelector('span') : el).insertAdjacentHTML('afterbegin', SHIELD));
 
 /* ---------- navigation ---------- */
 const SUBNAV = {
@@ -630,13 +655,13 @@ function batteryTile() {
 
 function renderControls() {
   const connected = status && status.connected;
-  document.querySelectorAll('[data-cmd]').forEach(b => b.disabled = !connected || !TOKEN);
+  document.querySelectorAll('[data-cmd]').forEach(b => b.disabled = !connected || !CAN_CHANGE);
   const qs = $('quickShutdown');
   const enabled = !!(status && status.settings && status.settings.ShutdownEnabled);
   if (document.activeElement !== qs) qs.checked = enabled;
-  qs.disabled = !status || !TOKEN;
+  qs.disabled = !status || !CAN_CHANGE;
   $('quickShutdownText').textContent = enabled ? 'Enabled' : 'Disabled';
-  if (!TOKEN && $('cmdResult').className === 'result') $('cmdResult').textContent = 'Open the Crown UPS Monitor app to use the controls.';
+  if (!CAN_CHANGE && $('cmdResult').className === 'result') $('cmdResult').textContent = 'Open the Crown UPS Monitor app to use the controls.';
 }
 $('quickShutdown').addEventListener('change', async (e) => {
   try { await post('/api/settings', { ShutdownEnabled: e.target.checked }); settingsLoaded = null; }
@@ -646,7 +671,7 @@ $('quickShutdown').addEventListener('change', async (e) => {
 document.querySelectorAll('[data-cmd]').forEach(btn => btn.addEventListener('click', async () => {
   if (btn.dataset.confirm && !confirm(btn.dataset.confirm)) return;
   const out = $('cmdResult');
-  out.className = 'result'; out.textContent = 'Sending…';
+  out.className = 'result'; out.textContent = 'Waiting for administrator approval…';
   try { const j = await post('/api/command', { command: btn.dataset.cmd }); out.className = 'result ok'; out.textContent = j.message; }
   catch (e) { out.className = 'result err'; out.textContent = 'Failed: ' + e.message; }
   setTimeout(refreshStatus, 2500);
@@ -829,7 +854,7 @@ async function loadSettings() {
     $('usbHelp').textContent = '0001:0000 is the Megatec MEC0003 chip used by Crown UPSes' + (ups.length ? ' · Found now: ' + ups.map(d => `${d.id} ${d.product || ''}`).join(', ') : '');
     fillSettings(s);
   } catch (e) { $('saveResult').className = 'msg err'; $('saveResult').textContent = 'Could not load settings: ' + e.message; }
-  const ro = !TOKEN;
+  const ro = !CAN_CHANGE;
   $('readOnlyBanner').hidden = !ro;
   $('settingsForm').querySelectorAll('input,select,button').forEach(el => el.disabled = ro);
 }
@@ -845,7 +870,7 @@ $('settingsForm').addEventListener('submit', async (e) => {
   const body = {};
   for (const k of SETTING_KEYS) { const el = $(k); if (!el) continue; body[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value; }
   const out = $('saveResult');
-  out.className = 'msg'; out.textContent = 'Saving…';
+  out.className = 'msg'; out.textContent = 'Waiting for administrator approval…';
   try {
     const j = await post('/api/settings', body);
     settingsLoaded = j.settings; fillSettings(j.settings);
@@ -893,11 +918,13 @@ async function refreshBattery() {
   $('bhTable').innerHTML = '<thead><tr><th>Date</th><th>Type</th><th class="num">Load</th><th class="num">Charging voltage</th><th class="num">Lowest on battery</th><th class="num">Drop</th><th class="num">Health</th></tr></thead><tbody>' +
     (b.Measurements.map(m => `<tr><td>${esc(dateTimeStr(m.Time))}</td><td style="color:var(--ink)">${m.Source === 'test' ? 'Battery test' : 'Power cut'}</td><td class="num">${fmt(m.LoadPercent, 0)} %</td>` +
       `<td class="num">${fmt(m.RestVoltage, 1)} V</td><td class="num">${fmt(m.LoadedVoltage, 1)} V</td><td class="num">${fmt(m.Drop, 2)} V</td>` +
-      `<td class="num" style="color:${m.Failed ? 'var(--critical-text)' : 'var(--ink)'}">${m.Failed ? 'Failed' : (m.HealthPercent != null ? m.HealthPercent + ' %' : '–')}</td></tr>`).join('')
+      (m.Failed ? `<td class="num" style="color:var(--critical-text)">Failed</td></tr>`
+        : m.Comparable === false ? `<td class="num" style="color:var(--ink-3)" title="${esc(`The battery had been used ${fmt(m.RestHours, 1)} hours before. Only measurements after 12 hours on mains are compared.`)}">Not compared</td></tr>`
+        : `<td class="num" style="color:var(--ink)">${m.HealthPercent != null ? m.HealthPercent + ' %' : '–'}</td></tr>`)).join('')
      || '<tr><td colspan="7">No measurements yet. Run a battery test to take the first one.</td></tr>') + '</tbody>';
   drawBatteryChart();
-  const ro = !TOKEN || !(status && status.connected);
-  $('bhTest').disabled = ro; $('bhReplaced').disabled = !TOKEN;
+  const ro = !CAN_CHANGE || !(status && status.connected);
+  $('bhTest').disabled = ro; $('bhReplaced').disabled = !CAN_CHANGE;
 }
 function drawBatteryChart() {
   const svg = $('bhChart').querySelector('svg');
@@ -922,8 +949,9 @@ function drawBatteryChart() {
 }
 $('bhTest').addEventListener('click', async () => {
   if (!confirm('Run a quick battery test? The UPS switches to battery for about 10 seconds and the result is added to Battery Health.')) return;
-  $('bhReasons').textContent = 'Battery test running… the result appears here in about 15 seconds.';
+  $('bhReasons').textContent = 'Waiting for administrator approval…';
   try { await post('/api/command', { command: 'test.quick' }); } catch (e) { $('bhReasons').textContent = 'Failed: ' + e.message; return; }
+  $('bhReasons').textContent = 'Battery test running… the result appears here in about 15 seconds.';
   setTimeout(refreshBattery, 16000);
 });
 $('bhReplaced').addEventListener('click', async () => {
@@ -938,10 +966,12 @@ window.addEventListener('resize', () => { if (page === 'battery') drawBatteryCha
 /* ---------- desktop bridge (only inside the Crown UPS Monitor app) ---------- */
 if (desktop) {
   $('grp-desktop').hidden = false;
+  $('adminHint').hidden = false;
   window.chrome.webview.addEventListener('message', (e) => {
     const m = e.data || {};
     if (m.type === 'prefs') $('StartWithWindows').checked = !!m.startWithWindows;
     if (m.type === 'showTab') showPage(m.tab);
+    if (m.type === 'controlResult') onControlResult(m);
   });
   window.chrome.webview.postMessage({ type: 'getPrefs' });
   $('StartWithWindows').addEventListener('change', (e) => window.chrome.webview.postMessage({ type: 'setStartWithWindows', enabled: e.target.checked }));

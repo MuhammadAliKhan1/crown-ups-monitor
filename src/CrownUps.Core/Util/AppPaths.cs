@@ -17,6 +17,7 @@ namespace CrownUps.Core.Util
 
         public string DataDir { get; }
         public string SettingsFile => Path.Combine(DataDir, "settings.json");
+        /// <summary>Shared change token used up to version 1.1.3; the service deletes it on start.</summary>
         public string TokenFile => Path.Combine(DataDir, "api.token");
         public string PortFile => Path.Combine(DataDir, "api.port");
         public string BatteryFile => Path.Combine(DataDir, "battery.json");
