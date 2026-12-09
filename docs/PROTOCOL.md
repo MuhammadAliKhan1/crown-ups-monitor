@@ -86,7 +86,13 @@ The protocol has no health or "replace battery" field, so the app measures it it
 6. Age: an install date and an expected life (default 3 years) give a replace-by date. The last 6 months count as Fair, and past it as Replace soon.
 
 Example (CMUS-1200-M, new install, 2026-12): 27.5 V float to 25.6 V lowest at 40% load, a 1.9 V drop. During the test the UPS reports
-`OB CAL` (bits `10001100`), which the app does not treat as a power cut.
+`OB CAL` (bits `10001100`), which the app does not treat as a power cut. That holds for tests started with the UPS's own button
+too, for up to 60 seconds after the test bit appears (so a stuck bit can't hide a real power cut), and never during a power cut already in progress.
+
+**How precise is it?** The UPS reports voltage in 0.1 V steps and its charging voltage drifts by about 0.3 V, against a drop of
+only about 2 V, so a single measurement can be off by roughly 10%. The index also assumes the drop grows in proportion to the load,
+which is only roughly true for lead-acid batteries, so measurements taken at very different loads compare less well.
+Using medians of three helps; read the score as a trend over months rather than an exact number.
 
 ## Serial (RS-232)
 

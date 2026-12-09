@@ -48,7 +48,7 @@ that anyone with a Crown / Megatec UPS can use. **Windows only** for now.
 - Battery: 24 V (2×12 V). Float voltage on mains 27.2–27.5 V. On battery at ~40% load it settles around 24.6–25.6 V.
   Load reads ~18% on mains and ~40% on battery (inverter losses).
 - Mains here: ~240 V / 50 Hz.
-- Real power cut (2026-12-07): the app shut Windows down at 60 s as configured.
+- Real power cut (2026-12-07): the app shut Windows down at 60 s, the setting at the time (the owner has since set 30 s).
 
 ## Architecture
 
@@ -78,14 +78,15 @@ UPS --USB HID--> CrownUpsService.exe (Windows service "CrownUPS", LocalSystem, a
 | `src/CrownUps.Service/Engine.cs` | Poll loop, connect/reconnect (3 failures means comm lost), power-cut timer, shutdown/cancel, overload events, auto battery test, commands (allow-list) |
 | `src/CrownUps.Service/BatteryHealth.cs` | Health measurements and verdict (see below) |
 | `src/CrownUps.Service/ApiServer.cs` | Routes, token check (constant-time), Origin check, CSP and security headers, static files with path-traversal guard |
-| `src/CrownUps.Service/HistoryStore.cs` / `EventStore.cs` | 24 h in memory + daily CSV / event log |
+| `src/CrownUps.Service/HistoryStore.cs` / `EventStore.cs` | 24 h in memory + daily CSV / event log. Event ids are saved as a 7th column of `events.log` so they keep growing across restarts (the tray detects new events by id); the log rotates to `events.log.1` at 1 MB |
 | `src/CrownUps.Service/ServiceSetup.cs` | `--install` / `--uninstall` through `sc.exe` (used by the installer) |
-| `src/CrownUps.Tray/` | `TrayContext` (icon, menu, 2 s polling, toasts via `NotifyIcon.ShowBalloonTip`), `DashboardForm` (WebView2, dark title bar via DWM, hide-to-tray, token injected only on own origin, external links open in the browser), `IconFactory`, `StartupRegistration` (HKCU Run) |
+| `src/CrownUps.Tray/` | `TrayContext` (icon, menu, 2 s polling, toasts via `NotifyIcon.ShowBalloonTip`), `DashboardForm` (WebView2, dark title bar via DWM, hide-to-tray, token injected only on own origin, external links open in the browser), `IconFactory`, `StartupRegistration` (HKCU Run; `CrownUPS.exe --set-startup on` or `off` sets it and exits) |
 | `www/index.html` | Whole dashboard (single file, vanilla JS/SVG, no external resources). Pages: Dashboard, History, Battery, Events, Settings, UPS Details. Deep links `#history` etc. |
-| `installer/CrownUPS.iss` | Inno Setup: service install, Start menu folder plus Uninstall, HKCU Run (task), WebView2 check, asks before deleting ProgramData on uninstall |
+| `installer/CrownUPS.iss` | Inno Setup: service install, Start menu folder plus Uninstall, start-at-sign-in task (runs `CrownUPS.exe --set-startup on` as the signed-in user, not the elevated account; the uninstaller removes the entry of the account running it), WebView2 check, asks before deleting ProgramData on uninstall |
 | `build.ps1` | `dotnet publish` both apps to `build\app`, trims, adds licenses, runs ISCC to `dist\` |
 | `tools/make-icon.ps1` | Generates `assets/app.ico` and `assets/logo.png` |
-| `.github/workflows/` | `build.yml` (build; on tags: checksums, provenance attestation, release), `codeql.yml`, `scorecard.yml`. All actions **pinned to commit SHAs** |
+| `.github/workflows/` | `build.yml` (job `build`: unit tests, build, checksums, read-only token; job `release`, tags only: provenance attestation and release, the only job with write access), `codeql.yml`, `scorecard.yml`. All actions **pinned to commit SHAs**; Inno Setup pinned to a Chocolatey version (update by hand) |
+| `tests/CrownUps.Tests/` | xUnit tests: parser, charge estimate, settings, event store, and the shutdown engine against a fake UPS / `shutdown.exe` / clock |
 | `docs/PROTOCOL.md`, `docs/COMPATIBILITY.md` | Protocol notes / tested UPS list (community PRs welcome) |
 
 ### API (http://localhost:47815)
@@ -98,7 +99,15 @@ POST (needs header `X-CrownUPS-Token`): `/api/settings` (partial JSON of AppSett
 
 On battery (bit7) for `ShutdownAfterSeconds`, or estimated charge ≤ `ShutdownAtBatteryPercent`, or low battery (bit6) → `shutdown.exe /s /f /t <warning>`.
 Power back before then → `shutdown /a`. Hibernate option uses its own countdown, then `shutdown /h`. If the USB link drops while on battery,
-the timer keeps running. On-battery during a test the app started (within 60 s) is **not** a power cut.
+the timer keeps running.
+- **Exit codes are checked.** `/s` failing → `shutdown_failed` event (once) and a retry every 30 s while on battery. 1190 (a shutdown is
+  already scheduled) → `/a` and issue ours. `/h` failing (hibernation off) → shut down at once (`/t 0`) for the rest of that power cut.
+- **Wake-up:** a poll gap > max(30 s, 5 polls) means Windows slept or hibernated. A finished hibernate is no longer "issued", and if the
+  power is still out the countdown restarts from the wake-up (`_countdownFromUtc`; `_onBatterySinceUtc` keeps the real outage start).
+- **Battery tests:** OB + CAL is **not** a power cut, whoever started the test (dashboard, auto test, or the UPS's own button), for up to
+  60 s after CAL first appears, and never while a power cut is already running. A test the app didn't start is logged and counted for battery health.
+  `test.quick` is refused during a power cut.
+- All of this is covered by `tests/CrownUps.Tests/ServiceTests.cs` (engine with a fake UPS, fake `shutdown.exe` and a test clock).
 
 ### Battery health (BatteryHealth.cs, Method = 2)
 
@@ -141,7 +150,9 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 - In a plain browser the page is read-only (no token); inside the tray app the token is injected.
 - Screenshots for the README: headless Edge against `http://localhost:47815/#dashboard` (or `#history`, `#battery`) with `--window-size=1600,1000 --virtual-time-budget=8000`.
 - Installing a new build locally needs a **UAC prompt** (the owner must click Yes). Upgrades stop the service and tray, replace files, and restart the service.
-- No unit tests yet (see backlog).
+- Unit tests (xUnit, net48): `dotnet test tests\CrownUps.Tests -c Release`. CI runs them before building. The service project
+  exposes internals to the tests (`InternalsVisibleTo`); `Engine` has an internal constructor taking the transport opener, the `shutdown.exe` runner and the clock.
+- SDK pinned by `global.json` (10.0.100, roll forward to the latest feature band).
 
 ## Release process
 
@@ -164,7 +175,7 @@ Released so far: v1.1.2, v1.1.3.
 
 ## Backlog / ideas (not started)
 
-- Unit tests for `MegatecParser`, `BatteryEstimator`, `BatteryHealth` verdicts, `AppSettings.Apply` (xUnit on net48 or a netstandard core).
+- More unit tests: `BatteryHealth` measurements and verdicts, `HistoryStore`, `ApiServer` (token/origin checks, path guard).
 - Runtime-remaining estimate from the voltage slope during an outage (the UPS doesn't report runtime).
 - Optional "turn UPS output off after Windows shuts down" (`S<n>R<m>`): only sensible over RS-232; the USB chip's delay is unknown. Owner was told it's risky; don't add without discussion.
 - Confirm the alarm toggle actually mutes the beep (needs a power cut or test and listening).

@@ -35,7 +35,6 @@ SolidCompression=yes
 WizardStyle=modern
 LicenseFile=..\LICENSE
 CloseApplications=no
-UsedUserAreasWarning=no
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
 
@@ -55,11 +54,11 @@ Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CrownUPS"; ValueData: """{app}\{#AppExe}"" --minimized"; Tasks: startup; Flags: uninsdeletevalue
-
 [Run]
 Filename: "{app}\{#ServiceExe}"; Parameters: "--install"; StatusMsg: "Installing the UPS monitoring service..."; Flags: runhidden waituntilterminated
+; "Start when I sign in" is a per-user setting, so the app writes it itself, running as the signed-in user. Writing HKCU
+; from this elevated installer would put it under the administrator account that approved the install, if that is another account.
+Filename: "{app}\{#AppExe}"; Parameters: "--set-startup on"; StatusMsg: "Setting up start at sign-in..."; Tasks: startup; Flags: runasoriginaluser runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "Open {#AppName}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
@@ -110,6 +109,10 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  // Remove the start-at-sign-in entry of the account running the uninstaller. An entry left in another
+  // account only points to a file that no longer exists, which Windows ignores.
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'CrownUPS');
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent()) then
     if MsgBox('Also delete the UPS history, event log and settings?' + #13#10 + ExpandConstant('{commonappdata}\CrownUPS'),
               mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then

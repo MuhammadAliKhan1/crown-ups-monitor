@@ -24,9 +24,12 @@ Windows version, UPS model and the relevant lines from `C:\ProgramData\CrownUPS\
 
 ## Working on the code
 
-Requirements: Windows, the [.NET SDK](https://dot.net) 8 or newer, and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
+Requirements: Windows, the [.NET SDK](https://dot.net) 10 (pinned in `global.json`), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
 
 ```powershell
+# Run the unit tests
+dotnet test tests\CrownUps.Tests -c Release
+
 # Build everything (app files in build\app, installer in dist\)
 powershell -ExecutionPolicy Bypass -File build.ps1 -Version 0.0.0
 
@@ -40,7 +43,9 @@ Please keep these properties when changing things:
 - **Safety first.** No code path may switch the UPS output off, and shutdown logic must keep working when the dashboard or tray app is closed.
 - **No new runtime dependencies** unless really needed. The app targets .NET Framework 4.8, which ships with Windows.
 - **The dashboard stays offline.** No CDNs, fonts or scripts from the internet; the Content-Security-Policy blocks them anyway.
-- Pull requests run the build and CodeQL checks automatically.
+- **Shutdown and protocol changes come with a test** in `tests/CrownUps.Tests`. The engine runs there against a pretend UPS,
+  a pretend `shutdown.exe` and a test clock, so power cuts, failures and wake-ups can be checked without touching the PC.
+- Pull requests run the unit tests, the build and CodeQL checks automatically.
 
 ## Releases
 

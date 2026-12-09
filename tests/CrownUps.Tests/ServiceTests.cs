@@ -1,0 +1,394 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using CrownUps.Core.Protocol;
+using CrownUps.Core.Settings;
+using CrownUps.Service;
+using Xunit;
+
+namespace CrownUps.Tests
+{
+    /// <summary>An engine wired to a pretend UPS, a pretend shutdown.exe and a clock the test controls.</summary>
+    internal sealed class EngineHarness : IDisposable
+    {
+        private readonly TempDir _dir = new TempDir();
+        public FakeUps Ups { get; } = new FakeUps();
+        public DateTime Now { get; set; } = new DateTime(2026, 12, 10, 3, 0, 0, DateTimeKind.Utc);
+        /// <summary>Every shutdown.exe call, with its arguments.</summary>
+        public List<string> Calls { get; } = new List<string>();
+        /// <summary>Exit code shutdown.exe returns for given arguments (0 = accepted).</summary>
+        public Func<string, int> ExitCode { get; set; } = args => 0;
+        public SettingsStore Settings { get; }
+        public EventStore Events { get; }
+        public Engine Engine { get; }
+
+        public EngineHarness(Dictionary<string, object> settings = null)
+        {
+            Settings = new SettingsStore(Path.Combine(_dir.Path, "settings.json"));
+            var values = new Dictionary<string, object> { ["BatteryAutoTestDays"] = 0, ["ShutdownAfterSeconds"] = 30, ["ShutdownWarningSeconds"] = 10 };
+            if (settings != null) foreach (var kv in settings) values[kv.Key] = kv.Value;
+            Settings.Update(values);
+            Events = new EventStore(Path.Combine(_dir.Path, "logs", "events.log"));
+            var history = new HistoryStore(Path.Combine(_dir.Path, "history"));
+            var battery = new BatteryHealth(Path.Combine(_dir.Path, "battery.json"), Events);
+            Engine = new Engine(Settings, Events, history, battery, false, s => Ups,
+                args => { Calls.Add(args); return ExitCode(args); }, () => Now);
+        }
+
+        public void Tick() => Engine.Tick(Settings.Current);
+
+        /// <summary>Lets time pass, polling every 2 seconds like the service.</summary>
+        public void Advance(int seconds)
+        {
+            for (int t = 0; t < seconds; t += 2)
+            {
+                Now = Now.AddSeconds(2);
+                Tick();
+            }
+        }
+
+        /// <summary>Connects on mains, then the power goes out.</summary>
+        public void StartPowerCut()
+        {
+            Tick();
+            Ups.Status = FakeUps.OnBattery;
+            Tick();
+        }
+
+        public List<UpsEvent> AllEvents => Events.Since(0, 1000);
+        public int Count(string kind) => AllEvents.Count(e => e.Kind == kind);
+        public int CallsStartingWith(string prefix) => Calls.Count(c => c.StartsWith(prefix, StringComparison.Ordinal));
+
+        public void Dispose() => _dir.Dispose();
+    }
+
+    public class ShutdownTests
+    {
+        [Fact]
+        public void ShutsDownAfterTheConfiguredTimeOnBattery()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                Assert.Equal(1, h.Count("power_cut"));
+                h.Advance(28);
+                Assert.Empty(h.Calls);
+                h.Advance(2);
+                Assert.Single(h.Calls);
+                Assert.StartsWith("/s /f /t 10 ", h.Calls[0]);
+                Assert.Equal(1, h.Count("shutdown"));
+            }
+        }
+
+        [Fact]
+        public void CancelsTheShutdownWhenPowerReturns()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                h.Advance(30);
+                h.Ups.Status = FakeUps.Mains;
+                h.Tick();
+                Assert.Equal("/a", h.Calls.Last());
+                Assert.Equal(1, h.Count("shutdown_cancelled"));
+                Assert.Equal(1, h.Count("power_restored"));
+            }
+        }
+
+        [Fact]
+        public void DoesNothingWhenPowerReturnsInTime()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                h.Advance(20);
+                h.Ups.Status = FakeUps.Mains;
+                h.Advance(60);
+                Assert.Empty(h.Calls);
+                Assert.Equal(1, h.Count("power_restored"));
+            }
+        }
+
+        [Fact]
+        public void TriesAgainWhenShutdownFails()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.ExitCode = args => 5;
+                h.StartPowerCut();
+                h.Advance(30);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+                Assert.Equal(1, h.Count("shutdown_failed"));
+
+                h.Advance(28);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+                h.Advance(2);
+                Assert.Equal(2, h.CallsStartingWith("/s "));
+                Assert.Equal(1, h.Count("shutdown_failed"));   // no flood of events
+
+                h.ExitCode = args => 0;
+                h.Advance(30);
+                Assert.Equal(3, h.CallsStartingWith("/s "));
+                h.Advance(120);
+                Assert.Equal(3, h.CallsStartingWith("/s "));   // accepted: no more attempts
+            }
+        }
+
+        [Fact]
+        public void ReplacesAShutdownThatWasAlreadyScheduled()
+        {
+            using (var h = new EngineHarness())
+            {
+                int shutdowns = 0;
+                h.ExitCode = args => args.StartsWith("/s ") && shutdowns++ == 0 ? Engine.ErrorShutdownIsScheduled : 0;
+                h.StartPowerCut();
+                h.Advance(30);
+                Assert.Equal(3, h.Calls.Count);
+                Assert.StartsWith("/s ", h.Calls[0]);
+                Assert.Equal("/a", h.Calls[1]);
+                Assert.StartsWith("/s ", h.Calls[2]);
+                Assert.Equal(0, h.Count("shutdown_failed"));
+            }
+        }
+
+        [Fact]
+        public void HibernatesAfterTheWarning()
+        {
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["ShutdownAction"] = "hibernate" }))
+            {
+                h.StartPowerCut();
+                h.Advance(30);
+                Assert.Empty(h.Calls);
+                h.Advance(10);
+                Assert.Equal(new[] { "/h" }, h.Calls);
+            }
+        }
+
+        [Fact]
+        public void ShutsDownInsteadWhenHibernateFails()
+        {
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["ShutdownAction"] = "hibernate" }))
+            {
+                h.ExitCode = args => args == "/h" ? 50 : 0;   // 50 = not supported (hibernation turned off)
+                h.StartPowerCut();
+                h.Advance(40);
+                Assert.Equal(2, h.Calls.Count);
+                Assert.Equal("/h", h.Calls[0]);
+                Assert.StartsWith("/s /f /t 0 ", h.Calls[1]);
+                Assert.Contains(h.AllEvents, e => e.Title.StartsWith("Hibernate failed"));
+                h.Advance(120);
+                Assert.Equal(2, h.Calls.Count);
+            }
+        }
+
+        [Fact]
+        public void ShutsDownAgainWhenWokenUpDuringThePowerCut()
+        {
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["ShutdownAction"] = "hibernate" }))
+            {
+                h.StartPowerCut();
+                h.Advance(40);
+                Assert.Equal(1, h.CallsStartingWith("/h"));
+
+                h.Now = h.Now.AddHours(1);   // hibernated; someone switches the PC on while the power is still out
+                h.Tick();
+                Assert.Contains(h.AllEvents, e => e.Title == "Windows woke up during the power cut");
+                h.Advance(28);
+                Assert.Equal(1, h.CallsStartingWith("/h"));   // the countdown starts again from the wake-up
+                h.Advance(12);
+                Assert.Equal(2, h.CallsStartingWith("/h"));
+            }
+        }
+
+        [Fact]
+        public void WakingUpAfterPowerReturnedNeedsNoCancel()
+        {
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["ShutdownAction"] = "hibernate" }))
+            {
+                h.StartPowerCut();
+                h.Advance(40);
+                h.Now = h.Now.AddHours(1);
+                h.Ups.Status = FakeUps.Mains;
+                h.Tick();
+                Assert.Equal(new[] { "/h" }, h.Calls);
+                Assert.Equal(1, h.Count("power_restored"));
+                Assert.Equal(0, h.Count("shutdown_cancelled"));
+            }
+        }
+
+        [Fact]
+        public void KeepsCountingWhenTheUsbLinkDiesDuringAPowerCut()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                h.Ups.Status = "garbage";
+                h.Advance(30);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+            }
+        }
+    }
+
+    public class BatteryTestDetectionTests
+    {
+        [Fact]
+        public void TestStartedOnTheUpsIsNotAPowerCut()
+        {
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["ShutdownAfterSeconds"] = 5 }))
+            {
+                h.Tick();
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(12);
+                h.Ups.Status = FakeUps.Mains;
+                h.Advance(30);
+                Assert.Equal(0, h.Count("power_cut"));
+                Assert.Empty(h.Calls);
+                Assert.Contains(h.AllEvents, e => e.Title == "Battery test started on the UPS");
+            }
+        }
+
+        [Fact]
+        public void TestStartedFromTheDashboardIsNotReportedTwice()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                h.Engine.ExecuteCommand("test.quick");
+                Assert.Contains(MegatecCommand.TestQuick, h.Ups.Sent);
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(12);
+                Assert.Equal(0, h.Count("power_cut"));
+                Assert.DoesNotContain(h.AllEvents, e => e.Title == "Battery test started on the UPS");
+            }
+        }
+
+        [Fact]
+        public void AStuckTestBitCannotHideAPowerCut()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(58);
+                Assert.Equal(0, h.Count("power_cut"));
+                h.Advance(4);
+                Assert.Equal(1, h.Count("power_cut"));
+                h.Advance(30);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+            }
+        }
+
+        [Fact]
+        public void TestBitDuringAPowerCutDoesNotEndIt()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                h.Advance(4);
+                h.Ups.Status = FakeUps.BatteryTest;
+                h.Advance(26);
+                Assert.Equal(0, h.Count("power_restored"));
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+            }
+        }
+
+        [Fact]
+        public void QuickTestIsRefusedDuringAPowerCut()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                Assert.Throws<InvalidOperationException>(() => h.Engine.ExecuteCommand("test.quick"));
+                Assert.Empty(h.Ups.Sent);
+            }
+        }
+
+        [Fact]
+        public void UnknownCommandsAreRejected()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                Assert.Throws<ArgumentException>(() => h.Engine.ExecuteCommand("shutdown.ups"));
+                Assert.Empty(h.Ups.Sent);
+            }
+        }
+    }
+
+    public class EventStoreTests
+    {
+        private static string LogPath(TempDir d) => Path.Combine(d.Path, "logs", "events.log");
+
+        [Fact]
+        public void IdsContinueAfterARestart()
+        {
+            using (var d = new TempDir())
+            {
+                var store = new EventStore(LogPath(d));
+                for (int i = 0; i < 3; i++) store.Add("service", "info", "e" + i, "");
+                var reopened = new EventStore(LogPath(d));
+                Assert.Equal(3, reopened.LastId);
+                Assert.Equal(4, reopened.Add("service", "info", "next", "").Id);
+            }
+        }
+
+        [Fact]
+        public void IdsKeepGrowingWhenTheLogIsLongerThanWhatIsLoaded()
+        {
+            using (var d = new TempDir())
+            {
+                var store = new EventStore(LogPath(d));
+                for (int i = 0; i < 350; i++) store.Add("service", "info", "e" + i, "");
+                var reopened = new EventStore(LogPath(d));
+                Assert.Equal(350, reopened.LastId);
+                Assert.Equal(351, reopened.Add("service", "info", "next", "").Id);
+            }
+        }
+
+        [Fact]
+        public void NumbersLinesFromOlderVersions()
+        {
+            using (var d = new TempDir())
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LogPath(d)));
+                File.WriteAllLines(LogPath(d), new[]
+                {
+                    "2026-12-07 10:00:00\t1765101600000\tpower_cut\twarning\tPower cut\tmsg",
+                    "2026-12-07 10:01:00\t1765101660000\tpower_restored\tgood\tPower restored\tmsg"
+                });
+                var store = new EventStore(LogPath(d));
+                Assert.Equal(2, store.LastId);
+                Assert.Equal(3, store.Add("service", "info", "new", "").Id);
+                Assert.Equal(3, new EventStore(LogPath(d)).LastId);
+            }
+        }
+
+        [Fact]
+        public void RotatesALargeLogAndKeepsIds()
+        {
+            using (var d = new TempDir())
+            {
+                var store = new EventStore(LogPath(d));
+                string big = new string('x', 20000);
+                int count = (int)(EventStore.RotateBytes / big.Length) + 5;
+                for (int i = 0; i < count; i++) store.Add("service", "info", "e" + i, big);
+                Assert.True(File.Exists(LogPath(d) + ".1"));
+                Assert.True(new FileInfo(LogPath(d)).Length < EventStore.RotateBytes);
+                Assert.Equal(count, new EventStore(LogPath(d)).LastId);
+            }
+        }
+
+        [Fact]
+        public void SinceReturnsTheNewestEventsOldestFirst()
+        {
+            using (var d = new TempDir())
+            {
+                var store = new EventStore(LogPath(d));
+                for (int i = 1; i <= 10; i++) store.Add("service", "info", "e" + i, "");
+                var list = store.Since(5, 3);
+                Assert.Equal(new long[] { 8, 9, 10 }, list.Select(e => e.Id).ToArray());
+            }
+        }
+    }
+}

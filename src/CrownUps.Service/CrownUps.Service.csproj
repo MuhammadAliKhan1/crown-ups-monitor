@@ -17,6 +17,10 @@
     <ProjectReference Include="..\CrownUps.Core\CrownUps.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="CrownUps.Tests" />
+  </ItemGroup>
+
   <!-- The dashboard page is served by the service, so it is available to the tray app and to any local browser. -->
   <ItemGroup>
     <Content Include="..\..\www\**\*" LinkBase="www" CopyToOutputDirectory="PreserveNewest" />

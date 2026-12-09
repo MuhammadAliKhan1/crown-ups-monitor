@@ -1,6 +1,6 @@
 # Builds Crown UPS Monitor and its installer.
 #   powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.0.0] [-NoInstaller]
-# Needs the .NET SDK (8 or newer) and, for the installer, Inno Setup 6.
+# Needs the .NET SDK 10 (see global.json) and, for the installer, Inno Setup 6.
 param(
   [string]$Version = '1.0.0',
   [switch]$NoInstaller

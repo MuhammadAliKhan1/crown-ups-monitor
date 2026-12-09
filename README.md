@@ -119,6 +119,7 @@ scanned by CodeQL. See [Security](#-security).
 > or first [verify the download](SECURITY.md#verifying-a-download).
 
 **Requirements:** Windows 10 1809+ or Windows 11, 64-bit. The dashboard window uses Microsoft Edge WebView2, which comes with Windows 11.
+So far tested on Windows 11; a [compatibility report](https://github.com/MuhammadAliKhan1/crown-ups-monitor/issues/new?template=compatibility-report.yml) from Windows 10 is very welcome.
 
 | | How |
 |---|---|
@@ -190,7 +191,7 @@ Found a vulnerability? Please report it **privately**. See [SECURITY.md](SECURIT
 
 ## 🛠️ Build from source
 
-You need the [.NET SDK](https://dot.net) 8+ and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+You need the [.NET SDK](https://dot.net) 10 and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1 -Version 1.0.0   # → dist\CrownUPS-Setup-1.0.0.exe

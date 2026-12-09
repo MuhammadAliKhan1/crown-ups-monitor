@@ -11,7 +11,7 @@ namespace CrownUps.Tray
     /// <summary>The tray icon: status at a glance, notifications for power events, and the dashboard window.</summary>
     internal sealed class TrayContext : ApplicationContext
     {
-        private static readonly HashSet<string> PowerKinds = new HashSet<string> { "power_cut", "power_restored", "shutdown", "shutdown_cancelled", "low_battery", "overload", "battery_test", "battery_health" };
+        private static readonly HashSet<string> PowerKinds = new HashSet<string> { "power_cut", "power_restored", "shutdown", "shutdown_failed", "shutdown_cancelled", "low_battery", "overload", "battery_test", "battery_health" };
         private static readonly HashSet<string> ConnectionKinds = new HashSet<string> { "comm_lost", "comm_restored" };
 
         private readonly ApiClient _api;
@@ -24,6 +24,7 @@ namespace CrownUps.Tray
         private readonly SynchronizationContext _ui;
         private DashboardForm _form;
         private long _lastEventId = -1;
+        private long _lastEventTime;
         private bool _polling;
         private int _serviceFailures;
         private bool _serviceDownNotified;
@@ -120,6 +121,9 @@ namespace CrownUps.Tray
                 object[] events = null;
                 long last = Convert.ToInt64(status.Get("lastEventId") ?? 0L, CultureInfo.InvariantCulture);
                 if (after >= 0 && last > after) events = _api.GetEvents(after);
+                // Ids went backwards: the service restarted with a different numbering (older versions did this).
+                // Fetch the latest events; OnStatus picks the new ones by time instead.
+                else if (after >= 0 && last < after) events = _api.GetEvents(0);
                 return Tuple.Create(status, events, last);
             }).ContinueWith(t =>
             {
@@ -191,18 +195,29 @@ namespace CrownUps.Tray
             _detailItem.Text = line2 ?? "";
             _detailItem.Visible = !string.IsNullOrEmpty(line2);
 
-            if (_lastEventId < 0) _lastEventId = lastEventId; // don't replay old events at startup
+            if (_lastEventId < 0)
+            {
+                // Don't replay old events at startup.
+                _lastEventId = lastEventId;
+                _lastEventTime = (long)(s.Num("serverTime") ?? 0);
+            }
             else if (events != null)
             {
+                bool renumbered = lastEventId < _lastEventId;
                 int shown = 0;
                 foreach (var o in events)
                 {
                     if (!(o is IDictionary<string, object> e)) continue;
                     long id = Convert.ToInt64(e.Get("Id") ?? 0L, CultureInfo.InvariantCulture);
-                    if (id > _lastEventId) _lastEventId = id;
+                    long time = Convert.ToInt64(e.Get("Time") ?? 0L, CultureInfo.InvariantCulture);
+                    bool isNew = renumbered ? time > _lastEventTime : id > _lastEventId;
+                    if (!isNew) continue;
+                    if (!renumbered && id > _lastEventId) _lastEventId = id;
+                    if (time > _lastEventTime) _lastEventTime = time;
                     if (ShouldNotify(e.Str("Kind")) && shown++ < 3)
                         Notify(e.Str("Title"), e.Str("Message"), SeverityIcon(e.Str("Severity")));
                 }
+                if (renumbered) _lastEventId = lastEventId;
             }
         }
 

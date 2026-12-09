@@ -474,11 +474,11 @@ const BADGES = {
   info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#338ced"/><path d="M12 11v6M12 7h.01" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>'
 };
 const EVENT_COLOR = {
-  power_cut: 'var(--warning)', power_restored: 'var(--good)', shutdown: 'var(--critical)', shutdown_cancelled: 'var(--good)',
+  power_cut: 'var(--warning)', power_restored: 'var(--good)', shutdown: 'var(--critical)', shutdown_failed: 'var(--critical)', shutdown_cancelled: 'var(--good)',
   low_battery: 'var(--critical)', overload: 'var(--serious)', overload_cleared: 'var(--good)', comm_lost: 'var(--serious)',
   comm_restored: 'var(--good)', connected: 'var(--good)', command: 'var(--s1)', settings: 'var(--s1)', service: 'var(--ink-3)'
 };
-const EVENT_GROUP = { power_cut: 'power', power_restored: 'power', shutdown: 'power', shutdown_cancelled: 'power', low_battery: 'power', overload: 'power', overload_cleared: 'power',
+const EVENT_GROUP = { power_cut: 'power', power_restored: 'power', shutdown: 'power', shutdown_failed: 'power', shutdown_cancelled: 'power', low_battery: 'power', overload: 'power', overload_cleared: 'power',
   comm_lost: 'connection', comm_restored: 'connection', connected: 'connection' };
 
 let page = 'dashboard', rangeMin = 60, eventFilter = 'all', settingsSection = 'grp-shutdown';

@@ -30,8 +30,10 @@ namespace CrownUps.Core.Settings
                 var changed = next.Apply(values);
                 if (changed.Count > 0)
                 {
-                    _current = next;
+                    // Save first: if the file cannot be written, the change is reported as failed and not applied,
+                    // so what the service does always matches what is on disk.
                     Save(next);
+                    _current = next;
                 }
                 return changed;
             }

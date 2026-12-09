@@ -21,6 +21,12 @@ namespace CrownUps.Tray
                     case "--minimized": minimized = true; break;
                     case "--devtools": devTools = true; break;
                     case "--data": if (i + 1 < args.Length) dataDir = args[++i]; break;
+                    case "--set-startup":
+                        // Used by the installer, which runs this as the signed-in user (not the administrator account that
+                        // approved the install), so the "start when I sign in" entry goes to the right user.
+                        string value = i + 1 < args.Length ? args[i + 1].ToLowerInvariant() : "";
+                        try { StartupRegistration.Set(value == "on"); return; }
+                        catch { Environment.Exit(1); return; }
                 }
             }
 
