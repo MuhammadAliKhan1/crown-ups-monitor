@@ -197,10 +197,13 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 
 ## Release process
 
-1. Bump `<Version>` in `Directory.Build.props` (keep it in sync with the tag).
+1. Bump `<Version>` in `Directory.Build.props` (keep it in sync with the tag), and add a `## [X.Y.Z] - date` section to
+   `CHANGELOG.md` in plain words for users (Fixed / Improved / Changed …). **A tag build fails without that section.**
 2. Commit and push to `main`; wait for build + CodeQL to pass.
 3. `git tag -a vX.Y.Z -m "Crown UPS Monitor X.Y.Z"` then `git push origin vX.Y.Z`.
-4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes from `.github/release-notes.md` (`{{VERSION}}` is replaced).
+4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes = "What's new in X.Y.Z" (that version's
+   `CHANGELOG.md` section) followed by `.github/release-notes.md` (install / upgrade / uninstall / verify; `{{VERSION}}` is replaced).
+   Releases before 1.2.2 were published without the changelog section (editing them needs a GitHub token or the web page).
 Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2.
 
 ## Traps already hit (Windows PowerShell 5.1)

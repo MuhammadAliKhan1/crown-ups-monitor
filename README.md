@@ -205,7 +205,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Version 1.0.0   # → dist\C
 | [`www/`](www) | Dashboard (plain HTML/JS/SVG, no external libraries) |
 | [`installer/`](installer) | Inno Setup script |
 
-Dev loop, test mode and contribution guidelines: [CONTRIBUTING.md](CONTRIBUTING.md).
+Dev loop, test mode and contribution guidelines: [CONTRIBUTING.md](CONTRIBUTING.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## 🤝 Contributing
 
