@@ -4,7 +4,7 @@ Read this first. It holds everything a new session needs to keep working on this
 decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
 
 Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
-State at handoff (2026-12-10): **v1.2.1 released**; v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
+State at handoff (2026-12-11): **v1.2.2 released** (Battery page fixes: real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
 v1.1.3 was tested end-to-end including a real power cut (2026-12-07). In 1.2.0 the approved-change path was tested on the owner's PC with a dev build.
 
 ## What it is
@@ -25,6 +25,8 @@ that anyone with a Crown / Megatec UPS can use. **Windows only** for now.
 - **Safety first:** never add a code path that switches the UPS output off (`S<n>`, `S<n>R<m>`), never expose `TL` (deep test).
   Shutdown must keep working when the tray app is closed or nobody is signed in.
 - Owner's chosen setting on their PC: shut down after **30 s** on battery, 10 s warning.
+- **No automatic alarm mute** during power cuts (owner decided 2026-12-11). The beep stays a backup warning; the manual Mute / Unmute button remains.
+- **No timed (30 s) battery test**: not possible over this USB chip (see Battery health). Don't propose it again.
 - Commits use the GitHub no-reply email `41667480+MuhammadAliKhan1@users.noreply.github.com` (set in repo-local git config). Never use a personal email.
 - Release = push a `vX.Y.Z` tag; CI builds and publishes. Every release must include install + uninstall instructions (they come from `.github/release-notes.md`).
 - Explain things plainly; the owner is not a UPS or electronics specialist.
@@ -151,10 +153,15 @@ the timer keeps running.
 - Measurements before `BatteryInstalledDate`, or with `Method != 4`, are ignored (kept in `battery.json`). Method 1 (an OCV reference) was
   discarded because float surface charge made the drop look like almost nothing; Method 2 (single lowest reading, single float reading,
   no rest rule) was too noisy; Method 3 (1.2.0) took the load from all readings. When no current-method measurement exists, `EnsureTestSchedule`
-  makes the auto test due soon and logs a one-time note.
+  sets `NextAutoTestDue` (about an hour away) and logs a one-time note. `LastTestTime` is always the real last test (1.2.1 and earlier
+  back-dated it to schedule tests, which showed a wrong "Last Battery Test" date).
+- `RepairOldData` (once, flag `Repaired122`): restores the real `LastTestTime` from test measurements, and removes power cuts that
+  1.2.0 recorded at the end of a test (power_cut ≤ 30 s after a "test started" event and restored ≤ 30 s later) from `OutageCount`,
+  `OnBatterySeconds` and `LastOutageEnd`, with a "Battery statistics corrected" event.
 - Owner's Method-2 readings (2026-12-07, kept for reference): 27.5 → 25.6 V and, an hour later, 27.3 → 24.8 V, both at ~40% load.
 - Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, ≥ 12 h since the battery was
-  last used (so the result is always comparable), 10:00–20:00 local, ≥ 10 min after the last test.
+  last used (so the result is always comparable), 10:00–20:00 local, ≥ 10 min after the last test. `AutoTestDueUtc(s, out reason)` is the
+  single rule used by both the engine and the Battery page ("Next Automatic Test" shows the time, moved into 10:00–20:00, and why).
 - This USB chip has **no timed test**: NUT's krauler driver lists `T<n>` as "not implemented (don't know how to pass the parameter)".
   Only `T` (10 s) and `TL` (until low battery, never used) exist.
 
@@ -194,7 +201,7 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 2. Commit and push to `main`; wait for build + CodeQL to pass.
 3. `git tag -a vX.Y.Z -m "Crown UPS Monitor X.Y.Z"` then `git push origin vX.Y.Z`.
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes from `.github/release-notes.md` (`{{VERSION}}` is replaced).
-Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1.
+Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2.
 
 ## Traps already hit (Windows PowerShell 5.1)
 
@@ -219,7 +226,6 @@ Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1.
 - More unit tests: `BatteryHealth` measurements and verdicts, `HistoryStore`, `ApiServer` (path guard, POST refused), `AdminApproval` reply pipe.
 - Runtime-remaining estimate from the voltage slope during an outage (the UPS doesn't report runtime).
 - Optional "turn UPS output off after Windows shuts down" (`S<n>R<m>`): only sensible over RS-232; the USB chip's delay is unknown. Owner was told it's risky; don't add without discussion.
-- Confirm the alarm toggle actually mutes the beep (needs a power cut or test and listening).
 - Test on Windows 10, on other Crown/Megatec models, and the uninstaller; ARM64 build.
 - winget manifest; localization; Dependabot PR review cadence.
 - Scorecard improvements: branch protection on `main`, required reviews (owner works solo).

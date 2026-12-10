@@ -304,7 +304,7 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
             <div class="rowi"><div class="l"><div class="t">Replace By</div><div class="d">Based on the expected life in Settings</div></div><div class="r"><span id="bhReplaceBy" style="color:var(--ink)">–</span></div></div>
             <div class="rowi"><div class="l"><div class="t">Power Cuts</div><div class="d" id="bhSince">–</div></div><div class="r"><span id="bhOutages" style="color:var(--ink)">–</span></div></div>
             <div class="rowi"><div class="l"><div class="t">Last Battery Test</div><div class="d">Manual or automatic</div></div><div class="r"><span id="bhLastTest" style="color:var(--ink)">–</span></div></div>
-            <div class="rowi"><div class="l"><div class="t">Next Automatic Test</div><div class="d">Only on mains with a full battery, 10:00–20:00</div></div><div class="r"><span id="bhNextTest" style="color:var(--ink)">–</span></div></div>
+            <div class="rowi"><div class="l"><div class="t">Next Automatic Test</div><div class="d" id="bhNextWhy">Only on mains with a full battery, 10:00–20:00</div></div><div class="r"><span id="bhNextTest" style="color:var(--ink)">–</span></div></div>
           </div>
         </div>
       </div>
@@ -1036,7 +1036,11 @@ async function refreshBattery() {
   $('bhSince').textContent = `Since ${dateStr(b.StatsSince)} · time on battery ${humanDuration(b.OnBatterySeconds)}`;
   $('bhOutages').textContent = b.OutageCount;
   $('bhLastTest').textContent = b.LastTestTime ? dateTimeStr(b.LastTestTime) : 'Never';
-  $('bhNextTest').textContent = b.AutoTestDays <= 0 ? 'Off' : b.NextAutoTest ? (b.NextAutoTest < Date.now() ? 'Due now (waits for a full battery, 10:00–20:00)' : dateTimeStr(b.NextAutoTest)) : '–';
+  const dueNow = b.NextAutoTest && b.NextAutoTest <= Date.now() + clockOffset + 60000;
+  $('bhNextTest').textContent = b.AutoTestDays <= 0 ? 'Off' : !b.NextAutoTest ? '–' : dueNow ? 'Due now' : 'From ' + dateTimeStr(b.NextAutoTest);
+  // Why then, plus the conditions it always waits for.
+  $('bhNextWhy').textContent = b.AutoTestDays <= 0 ? 'Turned off in Settings'
+    : (b.NextAutoTestReason ? b.NextAutoTestReason.charAt(0).toUpperCase() + b.NextAutoTestReason.slice(1) + '. ' : '') + 'Runs on mains with a full battery, 10:00–20:00.';
   $('bhTable').innerHTML = '<thead><tr><th>Date</th><th>Type</th><th class="num">Load</th><th class="num">Charging voltage</th><th class="num">Lowest on battery</th><th class="num">Drop</th><th class="num">Health</th></tr></thead><tbody>' +
     (b.Measurements.map(m => `<tr><td>${esc(dateTimeStr(m.Time))}</td><td style="color:var(--ink)">${m.Source === 'test' ? 'Battery test' : 'Power cut'}</td><td class="num">${fmt(m.LoadPercent, 0)} %</td>` +
       `<td class="num">${fmt(m.RestVoltage, 1)} V</td><td class="num">${fmt(m.LoadedVoltage, 1)} V</td><td class="num">${fmt(m.Drop, 2)} V</td>` +

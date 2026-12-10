@@ -243,11 +243,10 @@ namespace CrownUps.Service
             DateTime now = _utcNow();
             if (r.OnBattery || r.TestInProgress || _onBatterySinceUtc != null || (now - _testStartedUtc).TotalMinutes < 10) return;
             if ((r.BatteryCharge ?? 0) < 100) return;                                  // battery must be full
-            if ((now - _battery.LastOutageEndUtc).TotalHours < 24) return;            // let it recharge after a power cut
-            if (_battery.HoursSinceLastUse < BatteryHealth.RestHoursNeeded) return;   // so the result can be compared
+            // Interval, 24 h after a power cut, 12 h since the battery was last used: the same rule the Battery page shows.
+            if (now < _battery.AutoTestDueUtc(s, out _)) return;
             int hour = now.ToLocalTime().Hour;
             if (hour < 10 || hour >= 20) return;                                      // daytime only (the UPS may beep)
-            if ((now - _battery.LastTestUtc).TotalDays < s.BatteryAutoTestDays) return;
             try
             {
                 lock (_io)

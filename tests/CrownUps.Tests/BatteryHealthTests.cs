@@ -186,8 +186,78 @@ namespace CrownUps.Tests
             Assert.Equal("unknown", _health.GetSummary(_settings).Verdict);
             Assert.Single(Saved());                                                        // kept
             Assert.Equal(1, _events.Since(0, 100).Count(e => e.Title == "Battery health measurement improved"));
-            var nextTest = _health.LastTestUtc.AddDays(_settings.BatteryAutoTestDays);
+            var nextTest = _health.AutoTestDueUtc(_settings, out string reason);
             Assert.InRange((nextTest - _now).TotalMinutes, 50, 70);                        // due in about an hour
+            Assert.Equal("to take a new baseline", reason);
+            Assert.Equal(_now.AddDays(-3), _health.LastTestUtc, TimeSpan.FromSeconds(1));  // the real last test is not back-dated
+        }
+
+        private void WriteState(BatteryState state)
+        {
+            File.WriteAllText(BatteryFile, Json.Serialize(state));
+            _health = NewHealth();
+        }
+
+        private long Ms(DateTime t) => new DateTimeOffset(t).ToUnixTimeMilliseconds();
+
+        [Fact]
+        public void RepairPutsBackTheRealLastTestTime()
+        {
+            var testTime = _now.AddDays(-1);
+            WriteState(new BatteryState
+            {
+                StatsSince = 1,
+                LastTestTime = Ms(_now.AddDays(-30)),   // back-dated by 1.2.0 and earlier
+                Measurements = { new BatteryMeasurement { Time = Ms(testTime), Source = "test", LoadPercent = 40, LoadedVoltage = 25.4, RestVoltage = 27.2, NominalVoltage = 24, Method = 3 } }
+            });
+            _health.RepairOldData(_events.Since(0, 100));
+            Assert.Equal(testTime, _health.LastTestUtc, TimeSpan.FromSeconds(1));
+        }
+
+        [Fact]
+        public void RepairRemovesFalsePowerCutsAtTheEndOfATestButKeepsRealOnes()
+        {
+            _events.Add("power_cut", "warning", "Power cut: running on UPS battery", "real one");
+            _events.Add("power_restored", "good", "Power restored", "after 60 seconds");
+            _events.Add("command", "info", "Quick battery test started (about 10 seconds)", "Sent from the dashboard.");
+            _events.Add("power_cut", "warning", "Power cut: running on UPS battery", "the 1.2.0 test tail");
+            var falseEnd = _events.Add("power_restored", "good", "Power restored", "after 4 seconds");
+            var realEnd = _events.Since(0, 100).First(e => e.Kind == "power_restored");
+            WriteState(new BatteryState { StatsSince = 1, OutageCount = 2, OnBatterySeconds = 64, LastOutageEnd = falseEnd.Time });
+
+            _health.RepairOldData(_events.Since(0, 100));
+            var summary = _health.GetSummary(_settings);
+            Assert.Equal(1, summary.OutageCount);
+            Assert.Contains(_events.Since(0, 100), e => e.Title == "Battery statistics corrected");
+            _health.AutoTestDueUtc(_settings, out _);
+            var st = Json.Deserialize<BatteryState>(File.ReadAllText(BatteryFile));
+            Assert.Equal(realEnd.Time, st.LastOutageEnd);   // back to the real power cut
+
+            // Runs only once.
+            _health.RepairOldData(_events.Since(0, 100));
+            Assert.Equal(1, _health.GetSummary(_settings).OutageCount);
+        }
+
+        [Fact]
+        public void NextAutomaticTestExplainsWhatItWaitsFor()
+        {
+            var settings = new AppSettings { BatteryInstalledDate = "2026-01-01", BatteryAutoTestDays = 30 };
+            WriteState(new BatteryState
+            {
+                StatsSince = 1,
+                LastTestTime = Ms(_now.AddDays(-40)),
+                LastOutageEnd = Ms(_now.AddHours(-2)),
+                LastBatteryUseEnd = Ms(_now.AddHours(-2)),
+                Measurements = { new BatteryMeasurement { Time = Ms(_now.AddDays(-40)), Source = "test", LoadPercent = 40, LoadedVoltage = 25.4, RestVoltage = 27.2, NominalVoltage = 24, Method = BatteryHealth.CurrentMethod, Comparable = true } }
+            });
+            var due = _health.AutoTestDueUtc(settings, out string reason);
+            Assert.Equal(_now.AddHours(22), due, TimeSpan.FromSeconds(1));   // 24 h after the power cut
+            Assert.StartsWith("24 hours after the last power cut", reason);
+
+            var summary = _health.GetSummary(settings);
+            var local = DateTimeOffset.FromUnixTimeMilliseconds(summary.NextAutoTest.Value).LocalDateTime;
+            Assert.InRange(local.Hour, 10, 19);                                 // moved into the 10:00–20:00 window
+            Assert.True(summary.NextAutoTest.Value >= Ms(due) - 1000);
         }
     }
 }

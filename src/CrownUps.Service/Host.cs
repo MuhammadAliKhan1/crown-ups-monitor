@@ -65,6 +65,7 @@ namespace CrownUps.Service
             if (string.IsNullOrEmpty(settings.Current.BatteryInstalledDate))
                 settings.Update(new System.Collections.Generic.Dictionary<string, object> { ["BatteryInstalledDate"] = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
             var battery = new BatteryHealth(paths.BatteryFile, events);
+            battery.RepairOldData(events.Since(0, 1000));
             battery.EnsureTestSchedule(settings.Current);
 
             _engine = new Engine(settings, events, history, battery, _options.DryRun);

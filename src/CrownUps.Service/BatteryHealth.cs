@@ -43,6 +43,10 @@ namespace CrownUps.Service
         public string LastVerdict { get; set; }
         /// <summary>The measurement method a "method changed" note was last shown for.</summary>
         public int MethodNoteShown { get; set; }
+        /// <summary>When an automatic test is due earlier than the usual interval (first run, new method); 0 = none.</summary>
+        public long NextAutoTestDue { get; set; }
+        /// <summary>One-time repairs of data written by older versions have run.</summary>
+        public bool Repaired122 { get; set; }
     }
 
     /// <summary>
@@ -104,24 +108,13 @@ namespace CrownUps.Service
         private long Now() => new DateTimeOffset(_utcNow()).ToUnixTimeMilliseconds();
 
         public DateTime LastTestUtc { get { lock (_lock) return FromMs(_state.LastTestTime); } }
-        public DateTime LastOutageEndUtc { get { lock (_lock) return FromMs(_state.LastOutageEnd); } }
-
-        /// <summary>Hours since the battery last supplied power (end of a test or power cut); very large if never.</summary>
-        public double HoursSinceLastUse
-        {
-            get
-            {
-                long last;
-                lock (_lock) last = _state.LastBatteryUseEnd;
-                return last <= 0 ? double.MaxValue : (Now() - last) / 3600000.0;
-            }
-        }
 
         private static DateTime FromMs(long ms) => ms <= 0 ? DateTime.MinValue : DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
 
         /// <summary>
-        /// Makes the first automatic test due about an hour after first run, so a baseline exists early. Does the same when
-        /// the measurement method has changed and no measurement of the current method exists yet.
+        /// Makes an automatic test due about an hour from now when there is no measurement of the current method yet (first run,
+        /// or the method changed), so a baseline exists early. Kept in <see cref="BatteryState.NextAutoTestDue"/>; the real
+        /// time of the last test stays untouched.
         /// </summary>
         public void EnsureTestSchedule(AppSettings s)
         {
@@ -134,11 +127,8 @@ namespace CrownUps.Service
                     _state.MethodNoteShown = CurrentMethod;
                     note = true;
                 }
-                if (s.BatteryAutoTestDays > 0)
-                {
-                    long dueSoon = Now() - s.BatteryAutoTestDays * 86400000L + 3600000L;
-                    if (_state.LastTestTime == 0 || (!hasCurrent && _state.LastTestTime > dueSoon)) _state.LastTestTime = dueSoon;
-                }
+                if (s.BatteryAutoTestDays > 0 && !hasCurrent && _state.NextAutoTestDue == 0)
+                    _state.NextAutoTestDue = Now() + 3600000L;
                 Save();
             }
             if (note)
@@ -149,7 +139,84 @@ namespace CrownUps.Service
 
         public void MarkTestStarted()
         {
-            lock (_lock) { _state.LastTestTime = Now(); Save(); }
+            lock (_lock) { _state.LastTestTime = Now(); _state.NextAutoTestDue = 0; Save(); }
+        }
+
+        /// <summary>
+        /// When the next automatic test may run, and why then: the regular interval (or an earlier due time), at least 24 h after
+        /// a power cut, and at least 12 h after the battery was last used. The engine also waits for a full battery and 10:00–20:00.
+        /// Returns <see cref="DateTime.MaxValue"/> when automatic tests are off.
+        /// </summary>
+        public DateTime AutoTestDueUtc(AppSettings s, out string reason)
+        {
+            reason = null;
+            if (s.BatteryAutoTestDays <= 0) return DateTime.MaxValue;
+            long due;
+            lock (_lock)
+            {
+                if (_state.NextAutoTestDue > 0) { due = _state.NextAutoTestDue; reason = "to take a new baseline"; }
+                else if (_state.LastTestTime > 0) { due = _state.LastTestTime + s.BatteryAutoTestDays * 86400000L; reason = $"every {s.BatteryAutoTestDays} days"; }
+                else { due = Now(); reason = "to take a first measurement"; }
+                if (_state.LastOutageEnd > 0 && _state.LastOutageEnd + 24 * 3600000L > due)
+                {
+                    due = _state.LastOutageEnd + 24 * 3600000L;
+                    reason = "24 hours after the last power cut, so the battery is fully recharged";
+                }
+                long rested = _state.LastBatteryUseEnd + (long)(RestHoursNeeded * 3600000L);
+                if (_state.LastBatteryUseEnd > 0 && rested > due)
+                {
+                    due = rested;
+                    reason = $"after {RestHoursNeeded:0} hours on mains since the battery was last used, so the result can be compared";
+                }
+            }
+            return FromMs(due);
+        }
+
+        /// <summary>
+        /// One-time repair of data written by older versions:
+        /// - 1.2.0 and earlier back-dated the "last test" time to schedule the first automatic test; put back the real one.
+        /// - 1.2.0 counted the end of a battery test as a short power cut (fixed in 1.2.1); remove those from the statistics.
+        /// </summary>
+        public void RepairOldData(IList<UpsEvent> events)
+        {
+            int removed = 0;
+            lock (_lock)
+            {
+                if (_state.Repaired122) return;
+                _state.Repaired122 = true;
+
+                long lastTest = _state.Measurements.Where(m => m.Source == "test").Select(m => m.Time).DefaultIfEmpty(0).Max();
+                if (lastTest > _state.LastTestTime || lastTest == 0) _state.LastTestTime = lastTest;
+
+                var list = events.OrderBy(e => e.Id).ToList();
+                var falseEnds = new HashSet<long>();
+                double falseSeconds = 0;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var cut = list[i];
+                    if (cut.Kind != "power_cut" || cut.Time < _state.StatsSince) continue;
+                    var test = list.Take(i).LastOrDefault(e => e.Kind == "command" && e.Title.IndexOf("test started", StringComparison.OrdinalIgnoreCase) >= 0);
+                    var restored = list.Skip(i + 1).FirstOrDefault(e => e.Kind == "power_restored");
+                    if (test == null || restored == null) continue;
+                    if (cut.Time - test.Time > 30000 || restored.Time - cut.Time > 30000) continue;
+                    removed++;
+                    falseSeconds += (restored.Time - cut.Time) / 1000.0;
+                    falseEnds.Add(restored.Time);
+                }
+                if (removed > 0)
+                {
+                    _state.OutageCount = Math.Max(0, _state.OutageCount - removed);
+                    _state.OnBatterySeconds = Math.Max(0, _state.OnBatterySeconds - falseSeconds);
+                    // If the last "power cut" was a false one, go back to the last real one (or none).
+                    if (falseEnds.Any(t => Math.Abs(t - _state.LastOutageEnd) < 10000))
+                        _state.LastOutageEnd = list.Where(e => e.Kind == "power_restored" && !falseEnds.Contains(e.Time) && e.Time >= _state.StatsSince)
+                            .Select(e => e.Time).DefaultIfEmpty(0).Max();
+                }
+                Save();
+            }
+            if (removed > 0)
+                _events.Add("battery_health", "info", "Battery statistics corrected",
+                    $"Removed {removed} false power cut{(removed > 1 ? "s" : "")} that version 1.2.0 recorded at the end of a battery test.");
         }
 
         /// <summary>Called once per poll with the latest reading (null when the UPS is unreachable).</summary>
@@ -309,7 +376,10 @@ namespace CrownUps.Service
             public double OnBatterySeconds { get; set; }
             public long StatsSince { get; set; }
             public long LastTestTime { get; set; }
+            /// <summary>Earliest time the next automatic test can run (also moved into the 10:00–20:00 window); null when off.</summary>
             public long? NextAutoTest { get; set; }
+            /// <summary>Why it is then, in plain words.</summary>
+            public string NextAutoTestReason { get; set; }
             public int AutoTestDays { get; set; }
             public object[] Measurements { get; set; }
         }
@@ -360,9 +430,18 @@ namespace CrownUps.Service
                 OnBatterySeconds = Math.Round(st.OnBatterySeconds),
                 StatsSince = st.StatsSince,
                 LastTestTime = st.LastTestTime,
-                AutoTestDays = s.BatteryAutoTestDays,
-                NextAutoTest = s.BatteryAutoTestDays > 0 && st.LastTestTime > 0 ? st.LastTestTime + s.BatteryAutoTestDays * 86400000L : (long?)null
+                AutoTestDays = s.BatteryAutoTestDays
             };
+            DateTime due = AutoTestDueUtc(s, out string reason);
+            if (due != DateTime.MaxValue)
+            {
+                // The engine only starts tests between 10:00 and 20:00 local time.
+                DateTime local = (due < _utcNow() ? _utcNow() : due).ToLocalTime();
+                if (local.Hour < 10) local = local.Date.AddHours(10);
+                else if (local.Hour >= 20) local = local.Date.AddDays(1).AddHours(10);
+                sum.NextAutoTest = new DateTimeOffset(local).ToUnixTimeMilliseconds();
+                sum.NextAutoTestReason = reason;
+            }
 
             // Health from the newest kind of measurement, compared with the first ones of the same kind.
             var latest = usable.LastOrDefault();
