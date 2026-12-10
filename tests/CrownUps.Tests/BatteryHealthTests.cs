@@ -239,6 +239,30 @@ namespace CrownUps.Tests
         }
 
         [Fact]
+        public void RepairTellsEventsApartEvenWithinTheSameMillisecond()
+        {
+            // On a fast PC several events can share a timestamp; they must be told apart by id, not time.
+            const long t = 1796855790000;
+            string Line(long time, string kind, string title, long id) =>
+                string.Join("\t", "2026-12-10 03:36:30", time.ToString(), kind, "info", title, "", id.ToString());
+            string logFile = Path.Combine(_dir.Path, "logs2", "events.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(logFile));
+            File.WriteAllLines(logFile, new[]
+            {
+                Line(t, "power_cut", "Power cut: running on UPS battery", 1),
+                Line(t, "power_restored", "Power restored", 2),
+                Line(t, "command", "Quick battery test started (about 10 seconds)", 3),
+                Line(t, "power_cut", "Power cut: running on UPS battery", 4),
+                Line(t, "power_restored", "Power restored", 5)
+            });
+            var events = new EventStore(logFile);
+            WriteState(new BatteryState { StatsSince = 1, OutageCount = 2, LastOutageEnd = t });
+            _health.RepairOldData(events.Since(0, 100));
+            Assert.Equal(1, _health.GetSummary(_settings).OutageCount);
+            Assert.Equal(t, Json.Deserialize<BatteryState>(File.ReadAllText(BatteryFile)).LastOutageEnd);   // the real one, same time
+        }
+
+        [Fact]
         public void NextAutomaticTestExplainsWhatItWaitsFor()
         {
             var settings = new AppSettings { BatteryInstalledDate = "2026-01-01", BatteryAutoTestDays = 30 };

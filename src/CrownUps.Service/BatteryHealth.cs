@@ -189,7 +189,8 @@ namespace CrownUps.Service
                 if (lastTest > _state.LastTestTime || lastTest == 0) _state.LastTestTime = lastTest;
 
                 var list = events.OrderBy(e => e.Id).ToList();
-                var falseEnds = new HashSet<long>();
+                var falseEnds = new HashSet<long>();      // event ids (two events can share a millisecond)
+                long lastFalseEnd = 0;
                 double falseSeconds = 0;
                 for (int i = 0; i < list.Count; i++)
                 {
@@ -201,16 +202,18 @@ namespace CrownUps.Service
                     if (cut.Time - test.Time > 30000 || restored.Time - cut.Time > 30000) continue;
                     removed++;
                     falseSeconds += (restored.Time - cut.Time) / 1000.0;
-                    falseEnds.Add(restored.Time);
+                    falseEnds.Add(restored.Id);
+                    lastFalseEnd = Math.Max(lastFalseEnd, restored.Time);
                 }
                 if (removed > 0)
                 {
                     _state.OutageCount = Math.Max(0, _state.OutageCount - removed);
                     _state.OnBatterySeconds = Math.Max(0, _state.OnBatterySeconds - falseSeconds);
                     // If the last "power cut" was a false one, go back to the last real one (or none).
-                    if (falseEnds.Any(t => Math.Abs(t - _state.LastOutageEnd) < 10000))
-                        _state.LastOutageEnd = list.Where(e => e.Kind == "power_restored" && !falseEnds.Contains(e.Time) && e.Time >= _state.StatsSince)
-                            .Select(e => e.Time).DefaultIfEmpty(0).Max();
+                    var realEnds = list.Where(e => e.Kind == "power_restored" && !falseEnds.Contains(e.Id) && e.Time >= _state.StatsSince).Select(e => e.Time).ToList();
+                    long lastRealEnd = realEnds.DefaultIfEmpty(0).Max();
+                    if (Math.Abs(lastFalseEnd - _state.LastOutageEnd) < 10000 && lastFalseEnd >= lastRealEnd)
+                        _state.LastOutageEnd = lastRealEnd;
                 }
                 Save();
             }

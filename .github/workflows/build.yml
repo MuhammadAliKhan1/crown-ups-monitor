@@ -47,7 +47,7 @@ jobs:
           New-Item -ItemType Directory -Force notes | Out-Null
           # This version's section of CHANGELOG.md goes at the top of the release page. A release can't ship without one.
           $log = Get-Content CHANGELOG.md -Raw
-          $m = [regex]::Match($log, "(?ms)^## \[$([regex]::Escape($env:VERSION))\][^\n]*\n(.*?)(?=^## |\z)")
+          $m = [regex]::Match($log, "(?ms)^## \[$([regex]::Escape($env:VERSION))\][^\n]*\n(.*?)(?=^## |^\[[^\]]+\]: |\z)")
           if (-not $m.Success -and $env:GITHUB_REF -like 'refs/tags/v*') { throw "CHANGELOG.md has no section for $env:VERSION" }
           $changes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { '' }
           $install = (Get-Content .github/release-notes.md -Raw).Replace('{{VERSION}}', $env:VERSION)

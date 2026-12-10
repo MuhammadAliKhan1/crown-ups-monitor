@@ -198,7 +198,10 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 ## Release process
 
 1. Bump `<Version>` in `Directory.Build.props` (keep it in sync with the tag), and add a `## [X.Y.Z] - date` section to
-   `CHANGELOG.md` in plain words for users (Fixed / Improved / Changed …). **A tag build fails without that section.**
+   `CHANGELOG.md` in plain words for users. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with only these headings:
+   Added, Changed, Deprecated, Removed, Fixed, Security (owner's wish: like well-known repos). Collect work under `## [Unreleased]`
+   while developing, then rename it to the version, add a new empty Unreleased, and update the compare links at the bottom.
+   **A tag build fails without that section.**
 2. Commit and push to `main`; wait for build + CodeQL to pass.
 3. `git tag -a vX.Y.Z -m "Crown UPS Monitor X.Y.Z"` then `git push origin vX.Y.Z`.
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes = "What's new in X.Y.Z" (that version's

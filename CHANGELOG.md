@@ -1,70 +1,90 @@
 # Changelog
 
-What changed in each release of Crown UPS Monitor, in plain words.
-Each release page on GitHub shows its section from this file.
+All notable changes to Crown UPS Monitor are listed here, newest first.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Each release page on GitHub shows its section from this file.
+
+## [Unreleased]
 
 ## [1.2.2] - 2026-12-11
 
-### Fixed
-- **Battery page: "Last Battery Test" showed the wrong date** (about a month too early). It now shows when the last test really ran.
-- **Power cuts counted by mistake.** Version 1.2.0 sometimes logged the end of a battery test as a short power cut. On first start,
-  1.2.2 removes those from "Power Cuts" and "time on battery" (once, and noted in the event list). Real power cuts are not touched.
+### Changed
+- **Next Automatic Test** on the Battery page now says when the test can run and why, for example "From Dec 11, 10:00 AM" with
+  "24 hours after the last power cut, so the battery is fully recharged" below it.
 
-### Improved
-- **"Next Automatic Test" says when and why**: for example "From Dec 11, 10:00 AM", with the reason below it, such as waiting 24 hours
-  after a power cut so the battery is fully recharged. It always runs on mains with a full battery, between 10:00 and 20:00.
+### Fixed
+- **Last Battery Test** showed a date about a month too early. It now shows when the last test really ran.
+- Power cuts that version 1.2.0 recorded by mistake at the end of a battery test are removed from **Power Cuts** and
+  **time on battery** (once, on first start, and noted in Events). Real power cuts are not touched.
 
 ## [1.2.1] - 2026-12-10
 
-### Fixed
-- **"Lost connection to the UPS" during battery tests.** Version 1.2.0 read the UPS every half second during a test, which its USB chip
-  can't keep up with. It now reads every 2 seconds at all times, as before.
-- **The end of a battery test was sometimes logged as a short power cut.** The UPS clears its "test" signal a moment before its
-  "on battery" signal; that moment is now recognised. Real power cuts and voltage dips are still caught at once.
-- **Battery health could record the wrong load** (for example 19% instead of 40%), which would make the health score wrong. The
-  measurement now takes the load from the same readings as the lowest battery voltage. Earlier measurements are kept but no longer
-  used; the next test takes a new baseline.
-
 ### Changed
-- The automatic battery test waits until the battery has had 12 hours on mains, so its result always counts.
+- The automatic battery test waits until the battery has had 12 hours on mains, so its result always counts towards the health score.
+- Battery health takes the load from the same readings as the lowest battery voltage. Measurements from 1.2.0 are kept but no
+  longer used; the next test takes a new baseline.
+
+### Fixed
+- "Lost connection to the UPS" during battery tests.
+- The end of a battery test was sometimes logged as a short power cut.
+- Battery health could record the wrong load (for example 19% instead of 40%), which made the health score wrong.
+
+### Removed
+- Faster reading of the UPS during battery tests (added in 1.2.0). The UPS's USB chip can't keep up with it.
 
 ## [1.2.0] - 2026-12-10
 
-### Security
-- **Every change needs Windows administrator approval** (settings, Mute / Unmute Alarm, battery tests). Click **Yes** in the Windows
-  prompt to apply a change. Other users and programs can no longer change settings or turn the protection off.
-- Every change is listed in Events with the Windows account that made it and the old and new values. Refused attempts are listed too.
+### Added
+- History charts: drag across a chart to zoom in, with **Zoom Out**, **Reset Zoom** and double-click to go back.
+- History charts: **7 Days** and **30 Days** views.
+- History charts: a faint band with the lowest and highest reading, so short dips (for example in mains frequency) stay visible.
+- Frequency chart: a "50 Hz normal" line; it is labelled as the mains (input) frequency and shows a gap during power cuts.
+- Events list every change with the Windows account that made it and the old and new values, and list refused attempts.
+- Shield icons on every control that needs administrator approval.
+- Automated tests, run on every build.
 
-### Shutdown
+### Changed
+- Battery health: the charging voltage is averaged over 10 minutes, the result uses the three lowest readings, and only tests
+  taken after 12 hours on mains are compared. Earlier measurements are kept but no longer used.
+- A battery test started with the button on the UPS is recognised as a test, not a power cut.
+- "Start when I sign in" from the installer is set for the signed-in user, not for the administrator account that approved the install.
+- The event log is trimmed at 1 MB.
+
+### Fixed
 - If Windows can't hibernate (for example hibernation is turned off), the PC now shuts down instead of staying on.
 - If the shutdown command fails, the app warns you and tries again every 30 seconds while the power is out.
 - If the PC is switched on again during the same power cut, it is shut down again after the set time.
-- A battery test started with the button on the UPS is no longer treated as a power cut.
-- A battery test can't be started during a power cut.
+- A battery test could be started during a power cut.
+- Tray notifications could be missed after the service restarted.
+- A setting could take effect even when it could not be saved.
 
-### Battery health
-- Steadier measurement: the charging voltage is averaged over 10 minutes, the result uses the three lowest readings, and only tests
-  taken after 12 hours on mains are compared. Earlier measurements are kept but no longer used.
+### Removed
+- The shared password file (`api.token`) that let any program on the PC change settings. It is deleted on update.
+- Changing settings through the local web address (`http://localhost:47815`). It is now read-only.
 
-### History charts
-- Drag across a chart to zoom in; Zoom Out, Reset Zoom or a double-click to go back.
-- New 7 Days and 30 Days views.
-- A faint band shows the lowest and highest reading, so short dips (for example in mains frequency) stay visible.
-- The frequency chart is labelled as the mains (input) frequency, with a "50 Hz normal" line and gaps during power cuts.
-
-### Other
-- Tray notifications are no longer missed after the service restarts. The event log is trimmed at 1 MB.
-- "Start when I sign in" from the installer now goes to the signed-in user, not to the administrator account that approved the install.
-- A setting is only applied once it has been saved.
-- Automated tests and safer release builds.
+### Security
+- **Every change needs Windows administrator approval** (settings, Mute / Unmute Alarm, battery tests). Click **Yes** in the Windows
+  prompt. Other users and programs can no longer change settings or turn the protection off.
 
 ## [1.1.3] - 2026-12-07
 
+### Added
+- Security scanning (CodeQL, OpenSSF Scorecard), checksums and a build provenance attestation on every release.
+- Install and uninstall instructions on every release page.
+- A list of tested UPS models, and a new README.
+
 ### Changed
-- Clearer "Mute / Unmute Alarm" wording: the UPS doesn't report whether its alarm is muted, so the app explains how to check.
-- Security scanning (CodeQL, OpenSSF Scorecard), install and uninstall instructions on every release, a compatibility list and a new README.
+- Clearer **Mute / Unmute Alarm** wording: the UPS doesn't report whether its alarm is muted, so the app explains how to check.
 
 ## [1.1.2] - 2026-12-07
 
-First public release: Windows service that shuts Windows down during a power cut, tray app with a live dashboard, battery health,
-history, events, and an installer.
+### Added
+- First public release: a Windows service that shuts Windows down during a power cut, a tray app with a live dashboard, battery
+  health, history, events, and an installer.
+
+[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.1...v1.2.2
+[1.2.1]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.0...v1.2.1
+[1.2.0]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.1.3...v1.2.0
+[1.1.3]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.1.2...v1.1.3
+[1.1.2]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/releases/tag/v1.1.2
