@@ -4,7 +4,7 @@ Read this first. It holds everything a new session needs to keep working on this
 decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
 
 Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
-State at handoff (2026-12-11): **v1.2.2 released** (Battery page fixes: real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
+State at handoff (2026-12-13): **v1.2.3 released** (auto test waits for 10 min of charging readings; a baseline taken right after start-up is set aside). 1.2.2: Battery page fixes (real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
 v1.1.3 was tested end-to-end including a real power cut (2026-12-07). In 1.2.0 the approved-change path was tested on the owner's PC with a dev build.
 
 ## What it is
@@ -142,7 +142,10 @@ the timer keeps running.
   load **of those same 3 readings**: the UPS updates its status bits before its load/voltage, so early test readings still show mains values
   (Method 3 used all readings' loads and recorded 19% instead of ~40%). Polling stays at `PollSeconds` (see Traps: no fast polling).
 - **Comparable** only if the battery had ≥ 12 h on mains since its last use (`LastBatteryUseEnd`; unknown counts as rested). Real data:
-  two tests an hour apart on the new battery gave 1.9 V and 2.5 V drops. Non-comparable ones are shown as "Not compared", but a collapse always counts.
+  two tests an hour apart on the new battery gave 1.9 V and 2.5 V drops. Since 1.2.3 it also needs ≥ 10 min of unbroken charging-voltage
+  readings before the load (`RestDataMinutes`; a gap > 60 s or battery use restarts the count; `RestDataReady`). 1.2.2 ran the auto test
+  1 s after the PC started and got a single-reading float of 27.6 V (10-min median ~27.3 V), inflating the baseline drop.
+  Non-comparable ones are shown as "Not compared" (tooltip = `NotComparedReason`), but a collapse always counts.
 - Index = (rest − loaded) × loaded ÷ load%. Health % = median of the first 3 comparable measurements ÷ median of the latest 3, per source (test / outage).
 - The UPS always reports 29 °C, so no temperature correction is possible.
 - Verdict:
@@ -152,15 +155,17 @@ the timer keeps running.
   - **Good:** otherwise. **Not measured yet:** no comparable measurements.
 - Measurements before `BatteryInstalledDate`, or with `Method != 4`, are ignored (kept in `battery.json`). Method 1 (an OCV reference) was
   discarded because float surface charge made the drop look like almost nothing; Method 2 (single lowest reading, single float reading,
-  no rest rule) was too noisy; Method 3 (1.2.0) took the load from all readings. When no current-method measurement exists, `EnsureTestSchedule`
-  sets `NextAutoTestDue` (about an hour away) and logs a one-time note. `LastTestTime` is always the real last test (1.2.1 and earlier
+  no rest rule) was too noisy; Method 3 (1.2.0) took the load from all readings. When no comparable current-method measurement exists,
+  `EnsureTestSchedule` (and `Finish` after each measurement) sets `NextAutoTestDue` (about an hour away); a one-time note is logged when the method changed. `LastTestTime` is always the real last test (1.2.1 and earlier
   back-dated it to schedule tests, which showed a wrong "Last Battery Test" date).
 - `RepairOldData` (once, flag `Repaired122`): restores the real `LastTestTime` from test measurements, and removes power cuts that
   1.2.0 recorded at the end of a test (power_cut ≤ 30 s after a "test started" event and restored ≤ 30 s later) from `OutageCount`,
-  `OnBatterySeconds` and `LastOutageEnd`, with a "Battery statistics corrected" event.
+  `OnBatterySeconds` and `LastOutageEnd`, with a "Battery statistics corrected" event. Second repair (flag `Repaired123`): method-4
+  measurements saved ≤ 10.5 min after a "service started" event (and with unknown `RestDataMinutes`) become not comparable, with a
+  "Battery baseline set aside" event; this hit the owner's 2026-12-12 14:43 baseline (27.6 → 24.8 V at 42%).
 - Owner's Method-2 readings (2026-12-07, kept for reference): 27.5 → 25.6 V and, an hour later, 27.3 → 24.8 V, both at ~40% load.
 - Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, ≥ 12 h since the battery was
-  last used (so the result is always comparable), 10:00–20:00 local, ≥ 10 min after the last test. `AutoTestDueUtc(s, out reason)` is the
+  last used and ≥ 10 min of charging readings (so the result is always comparable), 10:00–20:00 local, ≥ 10 min after the last test. `AutoTestDueUtc(s, out reason)` is the
   single rule used by both the engine and the Battery page ("Next Automatic Test" shows the time, moved into 10:00–20:00, and why).
 - This USB chip has **no timed test**: NUT's krauler driver lists `T<n>` as "not implemented (don't know how to pass the parameter)".
   Only `T` (10 s) and `TL` (until low battery, never used) exist.
@@ -207,7 +212,7 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes = "What's new in X.Y.Z" (that version's
    `CHANGELOG.md` section) followed by `.github/release-notes.md` (install / upgrade / uninstall / verify; `{{VERSION}}` is replaced).
    Releases before 1.2.2 were published without the changelog section (editing them needs a GitHub token or the web page).
-Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2.
+Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3.
 
 ## Traps already hit (Windows PowerShell 5.1)
 

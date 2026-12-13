@@ -262,6 +262,99 @@ namespace CrownUps.Tests
             Assert.Equal(t, Json.Deserialize<BatteryState>(File.ReadAllText(BatteryFile)).LastOutageEnd);   // the real one, same time
         }
 
+        /// <summary>Minutes on mains, polled every 2 s, with a steady charging voltage.</summary>
+        private void OnMainsFor(double minutes, double volts = 27.3)
+        {
+            for (int i = 0; i < minutes * 30; i++)
+            {
+                _health.Observe(Reading(volts, 18, false, false), false, false, _settings);
+                _now = _now.AddSeconds(2);
+            }
+        }
+
+        [Fact]
+        public void ATestSoonAfterStartingIsNotComparedAndABaselineIsScheduled()
+        {
+            OnMainsFor(0.1, 27.6);   // the PC just started: a couple of charging readings
+            BatteryTest(24.8);
+            var m = Saved().Single();
+            Assert.False(m.Comparable);
+            Assert.InRange(m.RestDataMinutes, 0, 1);
+            Assert.Equal("unknown", _health.GetSummary(_settings).Verdict);
+            Assert.Contains(_events.Since(0, 100), e => e.Message.Contains("after the app began watching the charging voltage"));
+
+            // A new baseline is due soon: after the 12-hour rest that test needs, not 30 days later.
+            var due = _health.AutoTestDueUtc(_settings, out string reason);
+            Assert.InRange((due - _now).TotalHours, 11, 13);
+            Assert.Contains("12 hours", reason);
+        }
+
+        [Fact]
+        public void RestDataNeedsTenUnbrokenMinutes()
+        {
+            Assert.False(_health.RestDataReady);
+            OnMainsFor(6);
+            _now = _now.AddMinutes(5);           // asleep, or the USB link was lost
+            OnMainsFor(6);
+            Assert.False(_health.RestDataReady);
+            OnMainsFor(4.1);
+            Assert.True(_health.RestDataReady);
+            BatteryTest(25.6);                   // using the battery starts the 10 minutes again
+            Assert.False(_health.RestDataReady);
+        }
+
+        [Fact]
+        public void RepairSetsAsideABaselineTakenRightAfterTheServiceStarted()
+        {
+            var start = _events.Add("service", "info", "Crown UPS Monitor service started", "");
+            long t = start.Time;
+            WriteState(new BatteryState
+            {
+                StatsSince = 1,
+                Repaired122 = true,
+                LastTestTime = t + 1000,
+                Measurements =
+                {
+                    // 1.2.2: an automatic test one second after the start, charging voltage from a single reading
+                    new BatteryMeasurement { Time = t + 15000, Source = "test", LoadPercent = 42, LoadedVoltage = 24.8, RestVoltage = 27.6,
+                        NominalVoltage = 24, Method = BatteryHealth.CurrentMethod, RestHours = -1, Comparable = true }
+                }
+            });
+            _health.RepairOldData(_events.Since(0, 100));
+            _health.EnsureTestSchedule(_settings);
+
+            var m = Saved().Single();
+            Assert.False(m.Comparable);
+            Assert.Equal(0, m.RestDataMinutes);
+            Assert.Equal("unknown", _health.GetSummary(_settings).Verdict);
+            Assert.Contains(_events.Since(0, 100), e => e.Title == "Battery baseline set aside");
+            _health.AutoTestDueUtc(_settings, out string reason);
+            Assert.Equal("to take a new baseline", reason);
+
+            // Runs only once.
+            _health.RepairOldData(_events.Since(0, 100));
+            Assert.Equal(1, _events.Since(0, 100).Count(e => e.Title == "Battery baseline set aside"));
+        }
+
+        [Fact]
+        public void RepairKeepsMeasurementsTakenLongAfterTheServiceStarted()
+        {
+            var start = _events.Add("service", "info", "Crown UPS Monitor service started", "");
+            WriteState(new BatteryState
+            {
+                StatsSince = 1,
+                Repaired122 = true,
+                Measurements =
+                {
+                    new BatteryMeasurement { Time = start.Time + 2 * 3600000L, Source = "test", LoadPercent = 40, LoadedVoltage = 25.4, RestVoltage = 27.3,
+                        NominalVoltage = 24, Method = BatteryHealth.CurrentMethod, RestHours = 20, Comparable = true }
+                }
+            });
+            _health.RepairOldData(_events.Since(0, 100));
+            Assert.True(Saved().Single().Comparable);
+            Assert.DoesNotContain(_events.Since(0, 100), e => e.Title == "Battery baseline set aside");
+        }
+
         [Fact]
         public void NextAutomaticTestExplainsWhatItWaitsFor()
         {

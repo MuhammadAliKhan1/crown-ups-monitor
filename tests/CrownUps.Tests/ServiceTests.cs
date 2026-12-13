@@ -31,7 +31,7 @@ namespace CrownUps.Tests
             Settings.Update(values);
             Events = new EventStore(Path.Combine(_dir.Path, "logs", "events.log"));
             var history = new HistoryStore(Path.Combine(_dir.Path, "history"));
-            var battery = new BatteryHealth(Path.Combine(_dir.Path, "battery.json"), Events);
+            var battery = new BatteryHealth(Path.Combine(_dir.Path, "battery.json"), Events, () => Now);
             Engine = new Engine(Settings, Events, history, battery, false, s => Ups,
                 args => { Calls.Add(args); return ExitCode(args); }, () => Now);
         }
@@ -245,6 +245,22 @@ namespace CrownUps.Tests
                 Assert.Equal(0, h.Count("power_cut"));
                 Assert.Empty(h.Calls);
                 Assert.Contains(h.AllEvents, e => e.Title == "Battery test started on the UPS");
+            }
+        }
+
+        [Fact]
+        public void AutomaticTestWaitsForTenMinutesOfChargingReadings()
+        {
+            // 1.2.2 started the automatic test one second after the PC started.
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["BatteryAutoTestDays"] = 30 }))
+            {
+                h.Now = new DateTime(2026, 12, 12, 14, 43, 0, DateTimeKind.Local).ToUniversalTime();   // daytime, test due
+                h.Tick();
+                h.Advance(9 * 60);
+                Assert.DoesNotContain(MegatecCommand.TestQuick, h.Ups.Sent);
+                h.Advance(2 * 60);
+                Assert.Single(h.Ups.Sent, MegatecCommand.TestQuick);
+                Assert.Contains(h.AllEvents, e => e.Title.StartsWith("Automatic battery test started", StringComparison.Ordinal));
             }
         }
 

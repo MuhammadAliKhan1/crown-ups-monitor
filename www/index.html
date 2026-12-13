@@ -1045,7 +1045,7 @@ async function refreshBattery() {
     (b.Measurements.map(m => `<tr><td>${esc(dateTimeStr(m.Time))}</td><td style="color:var(--ink)">${m.Source === 'test' ? 'Battery test' : 'Power cut'}</td><td class="num">${fmt(m.LoadPercent, 0)} %</td>` +
       `<td class="num">${fmt(m.RestVoltage, 1)} V</td><td class="num">${fmt(m.LoadedVoltage, 1)} V</td><td class="num">${fmt(m.Drop, 2)} V</td>` +
       (m.Failed ? `<td class="num" style="color:var(--critical-text)">Failed</td></tr>`
-        : m.Comparable === false ? `<td class="num" style="color:var(--ink-3)" title="${esc(`The battery had been used ${fmt(m.RestHours, 1)} hours before. Only measurements after 12 hours on mains are compared.`)}">Not compared</td></tr>`
+        : m.Comparable === false ? `<td class="num" style="color:var(--ink-3)" title="${esc(m.NotComparedReason ? m.NotComparedReason.charAt(0).toUpperCase() + m.NotComparedReason.slice(1) + '.' : 'Not compared with other measurements.')}">Not compared</td></tr>`
         : `<td class="num" style="color:var(--ink)">${m.HealthPercent != null ? m.HealthPercent + ' %' : '–'}</td></tr>`)).join('')
      || '<tr><td colspan="7">No measurements yet. Run a battery test to take the first one.</td></tr>') + '</tbody>';
   drawBatteryChart();

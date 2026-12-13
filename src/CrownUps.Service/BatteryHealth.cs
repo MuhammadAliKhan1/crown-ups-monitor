@@ -26,7 +26,9 @@ namespace CrownUps.Service
         public bool Failed { get; set; }
         /// <summary>Hours the battery had been on mains since it was last used (-1 = unknown).</summary>
         public double RestHours { get; set; } = -1;
-        /// <summary>Taken after a long enough rest on mains to be compared fairly with other measurements.</summary>
+        /// <summary>Minutes of charging-voltage readings the app had before the load (-1 = unknown, before 1.2.3).</summary>
+        public double RestDataMinutes { get; set; } = -1;
+        /// <summary>Taken after a long enough rest on mains, with enough charging-voltage readings, to be compared fairly.</summary>
         public bool Comparable { get; set; }
     }
 
@@ -47,6 +49,8 @@ namespace CrownUps.Service
         public long NextAutoTestDue { get; set; }
         /// <summary>One-time repairs of data written by older versions have run.</summary>
         public bool Repaired122 { get; set; }
+        /// <summary>The 1.2.3 repair (measurements taken right after the service started) has run.</summary>
+        public bool Repaired123 { get; set; }
     }
 
     /// <summary>
@@ -60,7 +64,9 @@ namespace CrownUps.Service
     /// those same readings (the UPS updates its status bits a few seconds before its load and voltage, so early readings
     /// in a test still show the mains load; method 3 used all readings and once recorded 19% instead of ~40%); and only
     /// measurements taken after at least 12 hours on mains are compared, because a battery used shortly before reacts
-    /// differently (two tests an hour apart on a new battery gave 1.9 V and 2.5 V drops).
+    /// differently (two tests an hour apart on a new battery gave 1.9 V and 2.5 V drops). Since 1.2.3 a measurement also needs
+    /// 10 minutes of charging-voltage readings before the load: 1.2.2 ran an automatic test one second after the PC started,
+    /// so its charging voltage came from a single reading (27.6 V instead of about 27.3 V).
     /// </summary>
     public sealed class BatteryHealth
     {
@@ -69,6 +75,10 @@ namespace CrownUps.Service
         internal const int CurrentMethod = 4;
         internal const double RestHoursNeeded = 12;
         private const double RestWindowMinutes = 10;
+        /// <summary>Minutes of charging-voltage readings needed before a measurement can be compared (and before an automatic test).</summary>
+        internal const double RestDataMinutesNeeded = 10;
+        /// <summary>A longer gap between charging readings (sleep, lost USB link, a test) starts the 10 minutes again.</summary>
+        private const double RestGapSeconds = 60;
         private readonly string _path;
         private readonly EventStore _events;
         private readonly Func<DateTime> _utcNow;
@@ -82,6 +92,7 @@ namespace CrownUps.Service
             public string Source;
             public double Rest;
             public double RestHours;
+            public double RestDataMinutes;
             public double Nominal;
             public readonly List<double> Volts = new List<double>();
             public readonly List<double> Loads = new List<double>();
@@ -90,6 +101,8 @@ namespace CrownUps.Service
         }
         private Window _window;
         private readonly Queue<KeyValuePair<DateTime, double>> _restSamples = new Queue<KeyValuePair<DateTime, double>>();
+        private DateTime _restWatchStart = DateTime.MinValue;   // first charging reading of the current unbroken run
+        private DateTime _lastRestSample = DateTime.MinValue;
         private DateTime _lastObserve = DateTime.MinValue;
         private bool _wasOutage;
 
@@ -127,14 +140,33 @@ namespace CrownUps.Service
                     _state.MethodNoteShown = CurrentMethod;
                     note = true;
                 }
-                if (s.BatteryAutoTestDays > 0 && !hasCurrent && _state.NextAutoTestDue == 0)
-                    _state.NextAutoTestDue = Now() + 3600000L;
+                ScheduleBaselineIfNeeded(s);
                 Save();
             }
             if (note)
                 _events.Add("battery_health", "info", "Battery health measurement improved",
                     "Earlier measurements are kept but no longer used for the health score. The next battery test after 12 hours on mains " +
                     "(the automatic one, or one you run) becomes the new baseline.");
+        }
+
+        /// <summary>No comparable measurement of the current method yet: make an automatic test due in about an hour (call inside the lock).</summary>
+        private void ScheduleBaselineIfNeeded(AppSettings s)
+        {
+            bool hasComparable = _state.Measurements.Any(m => m.Method == CurrentMethod && m.Comparable && !m.Failed);
+            if (s.BatteryAutoTestDays > 0 && !hasComparable && _state.NextAutoTestDue == 0)
+                _state.NextAutoTestDue = Now() + 3600000L;
+        }
+
+        /// <summary>
+        /// The app has watched the charging voltage on mains for at least 10 minutes without a break, so a test now gives a
+        /// measurement that can be compared. Called from the monitor thread (the same one that calls <see cref="Observe"/>).
+        /// </summary>
+        public bool RestDataReady => RestDataMinutes(_utcNow()) >= RestDataMinutesNeeded;
+
+        private double RestDataMinutes(DateTime now)
+        {
+            if (_restWatchStart == DateTime.MinValue || (now - _lastRestSample).TotalSeconds > RestGapSeconds) return 0;
+            return (now - _restWatchStart).TotalMinutes;
         }
 
         public void MarkTestStarted()
@@ -176,15 +208,56 @@ namespace CrownUps.Service
         /// One-time repair of data written by older versions:
         /// - 1.2.0 and earlier back-dated the "last test" time to schedule the first automatic test; put back the real one.
         /// - 1.2.0 counted the end of a battery test as a short power cut (fixed in 1.2.1); remove those from the statistics.
+        /// - 1.2.2 could take a measurement right after the service started, with a charging voltage from one or two readings;
+        ///   those no longer count for the health score (fixed in 1.2.3).
         /// </summary>
         public void RepairOldData(IList<UpsEvent> events)
         {
             int removed = 0;
+            var early = new List<BatteryMeasurement>();
             lock (_lock)
             {
-                if (_state.Repaired122) return;
-                _state.Repaired122 = true;
+                if (!_state.Repaired122) { _state.Repaired122 = true; removed = RepairFalsePowerCuts(events); }
+                if (!_state.Repaired123) { _state.Repaired123 = true; early = RepairEarlyMeasurements(events); }
+                Save();
+            }
+            if (removed > 0)
+                _events.Add("battery_health", "info", "Battery statistics corrected",
+                    $"Removed {removed} false power cut{(removed > 1 ? "s" : "")} that version 1.2.0 recorded at the end of a battery test.");
+            if (early.Count > 0)
+            {
+                string when = string.Join(", ", early.Select(m => DateTimeOffset.FromUnixTimeMilliseconds(m.Time).LocalDateTime.ToString("d MMM yyyy HH:mm", CultureInfo.InvariantCulture)));
+                _events.Add("battery_health", "info", "Battery baseline set aside",
+                    $"The battery measurement of {when} started right after the PC started, before the app had read the charging voltage " +
+                    $"for {RestDataMinutesNeeded:0} minutes, so its voltage drop was not exact. It is kept but no longer used for the health score. " +
+                    "The next automatic test takes a new baseline.");
+            }
+        }
 
+        /// <summary>Measurements of method 4 taken within 10 minutes after the service started (call inside the lock).</summary>
+        private List<BatteryMeasurement> RepairEarlyMeasurements(IList<UpsEvent> events)
+        {
+            var starts = events.Where(e => e.Kind == "service" && e.Title.IndexOf("service started", StringComparison.OrdinalIgnoreCase) >= 0)
+                               .Select(e => e.Time).ToList();
+            var early = new List<BatteryMeasurement>();
+            foreach (var m in _state.Measurements.Where(m => m.Method == CurrentMethod && m.Comparable && m.RestDataMinutes < 0))
+            {
+                // The measurement is saved about 15 s after the load starts; allow 30 s for that.
+                long start = starts.Where(t => t <= m.Time && m.Time - t < (long)(RestDataMinutesNeeded * 60000) + 30000).DefaultIfEmpty(0).Max();
+                if (start == 0) continue;
+                m.RestDataMinutes = Math.Round(Math.Max(0, (m.Time - start - 15000) / 60000.0), 1);
+                m.Comparable = false;
+                early.Add(m);
+            }
+            if (early.Count > 0) _state.NextAutoTestDue = 0;   // EnsureTestSchedule makes a new baseline due if none is left
+            return early;
+        }
+
+        /// <summary>The 1.2.2 repair: real last test time, and power cuts 1.2.0 recorded at the end of a test (call inside the lock).</summary>
+        private int RepairFalsePowerCuts(IList<UpsEvent> events)
+        {
+            int removed = 0;
+            {
                 long lastTest = _state.Measurements.Where(m => m.Source == "test").Select(m => m.Time).DefaultIfEmpty(0).Max();
                 if (lastTest > _state.LastTestTime || lastTest == 0) _state.LastTestTime = lastTest;
 
@@ -215,11 +288,8 @@ namespace CrownUps.Service
                     if (Math.Abs(lastFalseEnd - _state.LastOutageEnd) < 10000 && lastFalseEnd >= lastRealEnd)
                         _state.LastOutageEnd = lastRealEnd;
                 }
-                Save();
             }
-            if (removed > 0)
-                _events.Add("battery_health", "info", "Battery statistics corrected",
-                    $"Removed {removed} false power cut{(removed > 1 ? "s" : "")} that version 1.2.0 recorded at the end of a battery test.");
+            return removed;
         }
 
         /// <summary>Called once per poll with the latest reading (null when the UPS is unreachable).</summary>
@@ -248,7 +318,12 @@ namespace CrownUps.Service
                 if (_window != null && !_window.Done) Finish(_window, s);
                 _window = null;
                 // Charging voltage on mains; not right after a test, while the battery recovers.
-                if (!r.UtilityFail && !r.TestInProgress && !testActive && v > 0) _restSamples.Enqueue(new KeyValuePair<DateTime, double>(now, v));
+                if (!r.UtilityFail && !r.TestInProgress && !testActive && v > 0)
+                {
+                    if (_restWatchStart == DateTime.MinValue || (now - _lastRestSample).TotalSeconds > RestGapSeconds) _restWatchStart = now;
+                    _lastRestSample = now;
+                    _restSamples.Enqueue(new KeyValuePair<DateTime, double>(now, v));
+                }
                 return;
             }
 
@@ -259,8 +334,10 @@ namespace CrownUps.Service
                 _window = new Window
                 {
                     Start = now, Source = outage ? "outage" : "test", Rest = rest, Nominal = r.NominalBatteryVoltage,
-                    RestHours = lastUse > 0 ? (Now() - lastUse) / 3600000.0 : -1
+                    RestHours = lastUse > 0 ? (Now() - lastUse) / 3600000.0 : -1,
+                    RestDataMinutes = RestDataMinutes(now)
                 };
+                _restWatchStart = DateTime.MinValue;   // the battery is in use: the next measurement needs 10 fresh minutes
             }
             if (_window.Done) return;
 
@@ -312,12 +389,14 @@ namespace CrownUps.Service
                 Failed = w.Failed,
                 Method = CurrentMethod,
                 RestHours = w.RestHours < 0 ? -1 : Math.Round(w.RestHours, 1),
-                Comparable = w.RestHours < 0 || w.RestHours >= RestHoursNeeded
+                RestDataMinutes = Math.Round(w.RestDataMinutes, 1),
+                Comparable = (w.RestHours < 0 || w.RestHours >= RestHoursNeeded) && w.RestDataMinutes >= RestDataMinutesNeeded
             };
             lock (_lock)
             {
                 _state.Measurements.Add(m);
                 if (_state.Measurements.Count > 500) _state.Measurements.RemoveRange(0, _state.Measurements.Count - 500);
+                ScheduleBaselineIfNeeded(s);
                 Save();
             }
 
@@ -327,12 +406,22 @@ namespace CrownUps.Service
                 _events.Add("battery_test", "critical", (w.Source == "test" ? "Battery test failed" : "Battery collapsed during the power cut") + ": replace the battery",
                     text + ". The battery could not hold its voltage.");
             else if (w.Source == "test" && !m.Comparable)
-                _events.Add("battery_test", "info", "Battery test passed", text +
-                    $". Not used for the health score: the battery was used {(m.RestHours < 1 ? "less than an hour" : $"{m.RestHours:0.#} hours")} before, " +
-                    $"and needs {RestHoursNeeded:0} hours on mains to compare fairly.");
+                _events.Add("battery_test", "info", "Battery test passed", text + ". Not used for the health score: " + NotComparableReason(m) + ".");
             else if (w.Source == "test")
                 _events.Add("battery_test", "info", "Battery test passed", text + (summary.HealthPercent.HasValue ? $", health {summary.HealthPercent}%." : "."));
             CheckVerdict(s, summary);
+        }
+
+        /// <summary>Why a measurement is not compared, in plain words (no full stop).</summary>
+        internal static string NotComparableReason(BatteryMeasurement m)
+        {
+            if (m.RestHours >= 0 && m.RestHours < RestHoursNeeded)
+                return $"the battery was used {(m.RestHours < 1 ? "less than an hour" : $"{m.RestHours:0.#} hours")} before, " +
+                       $"and needs {RestHoursNeeded:0} hours on mains to compare fairly";
+            if (m.RestDataMinutes >= 0 && m.RestDataMinutes < RestDataMinutesNeeded)
+                return $"it started {(m.RestDataMinutes < 1 ? "less than a minute" : $"{m.RestDataMinutes:0} minutes")} after the app began " +
+                       $"watching the charging voltage (for example right after the PC started), and the app needs {RestDataMinutesNeeded:0} minutes of readings first";
+            return "it could not be compared fairly";
         }
 
         /// <summary>Raises an event when the verdict gets worse (also used for the age reminder).</summary>
@@ -480,8 +569,8 @@ namespace CrownUps.Service
                 sum.Verdict = "unknown"; sum.Label = "Not measured yet"; sum.Severity = "info";
                 sum.Reasons.Add(ms.Count == 0
                     ? "Run a battery test, or wait for the automatic test or a power cut, to take the first measurement."
-                    : $"Measured only shortly after the battery had been used, so not yet comparable. A test after {RestHoursNeeded:0} hours on mains " +
-                      "(such as the automatic one) takes the first comparable measurement.");
+                    : "Measured only shortly after the battery had been used or the PC had started, so not yet comparable. A test after " +
+                      $"{RestHoursNeeded:0} hours on mains (such as the automatic one) takes the first comparable measurement.");
             }
             else
             {
@@ -501,7 +590,8 @@ namespace CrownUps.Service
                 {
                     ["Time"] = m.Time, ["Source"] = m.Source, ["LoadPercent"] = m.LoadPercent, ["LoadedVoltage"] = m.LoadedVoltage,
                     ["RestVoltage"] = m.RestVoltage, ["Drop"] = Math.Round(Drop(m), 2), ["Failed"] = m.Failed, ["HealthPercent"] = relative,
-                    ["Comparable"] = m.Comparable, ["RestHours"] = m.RestHours
+                    ["Comparable"] = m.Comparable, ["RestHours"] = m.RestHours,
+                    ["NotComparedReason"] = m.Comparable ? null : NotComparableReason(m)
                 };
             }).ToArray();
             return sum;

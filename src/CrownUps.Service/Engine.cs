@@ -245,6 +245,8 @@ namespace CrownUps.Service
             if ((r.BatteryCharge ?? 0) < 100) return;                                  // battery must be full
             // Interval, 24 h after a power cut, 12 h since the battery was last used: the same rule the Battery page shows.
             if (now < _battery.AutoTestDueUtc(s, out _)) return;
+            // At least 10 minutes of charging-voltage readings first (1.2.2 tested one second after the PC started).
+            if (!_battery.RestDataReady) return;
             int hour = now.ToLocalTime().Hour;
             if (hour < 10 || hour >= 20) return;                                      // daytime only (the UPS may beep)
             try

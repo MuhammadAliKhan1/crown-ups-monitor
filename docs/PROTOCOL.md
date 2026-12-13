@@ -85,7 +85,9 @@ The protocol has no health or "replace battery" field, so the app measures it it
    The rated watts cancel out when two measurements are compared.
 4. **Only measurements taken after at least 12 hours on mains are compared.** A battery that was used shortly before reacts differently:
    on the CMUS-1200-M two tests an hour apart on a new battery gave 1.9 V and 2.5 V drops, which would look like a 25% loss.
-   Such measurements are still shown, marked "Not compared". The automatic test (every 30 days, 24 hours after a power cut) always qualifies.
+   Such measurements are still shown, marked "Not compared". The same applies when the app has read the charging voltage for less than
+   10 minutes (for example a test right after the PC started: 1.2.2 once took a baseline from a single 27.6 V reading while the
+   10-minute median was about 27.3 V). The automatic test (every 30 days, 24 hours after a power cut, 10 minutes after the app starts) always qualifies.
 5. Health % = median index of the first 3 compared measurements ÷ median of the latest 3, within the same kind (test or power cut).
    80% or more is Good, 60–80% Fair, under 60% Replace soon.
 6. If the voltage falls below 10.5 V per 12 V block, or the UPS flags a fault or low battery, the battery is rated Replace now,

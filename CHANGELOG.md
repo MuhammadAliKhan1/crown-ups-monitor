@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-13
+
+### Changed
+- The automatic battery test waits until the app has read the battery's charging voltage for 10 minutes, so it no longer runs
+  right after the PC starts.
+- A battery test or power cut within 10 minutes of the PC starting is shown on the Battery page but marked **Not compared**.
+  Point at **Not compared** to see why.
+- If there is no comparable measurement yet, the next automatic test is scheduled soon instead of 30 days later.
+
+### Fixed
+- The first battery health baseline could be measured one second after the PC started, from a single charging-voltage
+  reading. Its voltage drop came out too large, which would later make the battery look healthier than it is. A baseline taken
+  this way is set aside once, on first start (noted in Events), and the next automatic test takes a new one.
+
 ## [1.2.2] - 2026-12-11
 
 ### Changed
@@ -82,7 +96,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - First public release: a Windows service that shuts Windows down during a power cut, a tray app with a live dashboard, battery
   health, history, events, and an installer.
 
-[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.1.3...v1.2.0
