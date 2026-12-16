@@ -4,7 +4,7 @@ Read this first. It holds everything a new session needs to keep working on this
 decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
 
 Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
-State at handoff (2026-12-13): **v1.2.3 released** (auto test waits for 10 min of charging readings; a baseline taken right after start-up is set aside). 1.2.2: Battery page fixes (real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
+State at handoff (2026-12-16): **v1.2.4 released** (Automatic Test Hours setting). 1.2.3: auto test waits for 10 min of charging readings; a baseline taken right after start-up is set aside. 1.2.2: Battery page fixes (real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
 v1.1.3 was tested end-to-end including a real power cut (2026-12-07). In 1.2.0 the approved-change path was tested on the owner's PC with a dev build.
 
 ## What it is
@@ -165,8 +165,12 @@ the timer keeps running.
   "Battery baseline set aside" event; this hit the owner's 2026-12-12 14:43 baseline (27.6 → 24.8 V at 42%).
 - Owner's Method-2 readings (2026-12-07, kept for reference): 27.5 → 25.6 V and, an hour later, 27.3 → 24.8 V, both at ~40% load.
 - Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, ≥ 12 h since the battery was
-  last used and ≥ 10 min of charging readings (so the result is always comparable), 10:00–20:00 local, ≥ 10 min after the last test. `AutoTestDueUtc(s, out reason)` is the
-  single rule used by both the engine and the Battery page ("Next Automatic Test" shows the time, moved into 10:00–20:00, and why).
+  last used and ≥ 10 min of charging readings (so the result is always comparable), within the test hours, ≥ 10 min after the last test. `AutoTestDueUtc(s, out reason)` is the
+  single rule used by both the engine and the Battery page ("Next Automatic Test" shows the time, moved into the test hours, and why).
+- Test hours (1.2.4): `BatteryTestFromHour` / `BatteryTestToHour` (local, end not included, default 10–20, may wrap past midnight,
+  equal = any time); `AppSettings.InBatteryTestHours` / `NextBatteryTestTime` / `BatteryTestHoursText()` (a method, so it isn't saved
+  in settings.json). Added because the owner's PC is mostly on in the evening (13–16 Dec: never on 10:00–20:00, so no baseline test ran).
+  Owner's chosen hours: not set yet (tell them to pick them in Settings → Battery after installing 1.2.4).
 - This USB chip has **no timed test**: NUT's krauler driver lists `T<n>` as "not implemented (don't know how to pass the parameter)".
   Only `T` (10 s) and `TL` (until low battery, never used) exist.
 
@@ -212,7 +216,7 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes = "What's new in X.Y.Z" (that version's
    `CHANGELOG.md` section) followed by `.github/release-notes.md` (install / upgrade / uninstall / verify; `{{VERSION}}` is replaced).
    Releases before 1.2.2 were published without the changelog section (editing them needs a GitHub token or the web page).
-Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3.
+Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3, v1.2.4.
 
 ## Traps already hit (Windows PowerShell 5.1)
 

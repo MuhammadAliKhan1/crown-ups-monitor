@@ -247,8 +247,7 @@ namespace CrownUps.Service
             if (now < _battery.AutoTestDueUtc(s, out _)) return;
             // At least 10 minutes of charging-voltage readings first (1.2.2 tested one second after the PC started).
             if (!_battery.RestDataReady) return;
-            int hour = now.ToLocalTime().Hour;
-            if (hour < 10 || hour >= 20) return;                                      // daytime only (the UPS may beep)
+            if (!s.InBatteryTestHours(now.ToLocalTime().Hour)) return;               // chosen hours only (the UPS beeps)
             try
             {
                 lock (_io)

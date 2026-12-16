@@ -50,8 +50,32 @@ namespace CrownUps.Core.Settings
         public int BatteryExpectedLifeYears { get; set; } = 3;
         /// <summary>Run a 10-second battery test every this many days (0 = off).</summary>
         public int BatteryAutoTestDays { get; set; } = 30;
+        /// <summary>The automatic test starts only from this local hour (0–23)...</summary>
+        public int BatteryTestFromHour { get; set; } = 10;
+        /// <summary>...until this local hour (0–23, not included). Can wrap past midnight (20 to 2); equal to the start = any time.</summary>
+        public int BatteryTestToHour { get; set; } = 20;
 
         public AppSettings Clone() => (AppSettings)MemberwiseClone();
+
+        /// <summary>The automatic battery test may start during this local hour.</summary>
+        public bool InBatteryTestHours(int hour)
+        {
+            int from = BatteryTestFromHour, to = BatteryTestToHour;
+            if (from == to) return true;
+            return from < to ? hour >= from && hour < to : hour >= from || hour < to;
+        }
+
+        /// <summary>The earliest local time at or after <paramref name="local"/> when the automatic test may start.</summary>
+        public DateTime NextBatteryTestTime(DateTime local)
+        {
+            if (InBatteryTestHours(local.Hour)) return local;
+            DateTime start = local.Date.AddHours(BatteryTestFromHour);
+            return start > local ? start : start.AddDays(1);
+        }
+
+        /// <summary>The test hours in words, for example "10:00–20:00" or "at any time".</summary>
+        public string BatteryTestHoursText() =>
+            BatteryTestFromHour == BatteryTestToHour ? "at any time" : $"{BatteryTestFromHour:00}:00–{BatteryTestToHour:00}:00";
 
         /// <summary>Applies known keys from a JSON object, clamping every value to a safe range. Returns the names changed.</summary>
         public List<string> Apply(IDictionary<string, object> values)
@@ -92,6 +116,8 @@ namespace CrownUps.Core.Settings
                         break;
                     case nameof(BatteryExpectedLifeYears): BatteryExpectedLifeYears = Clamp(ToInt(kv.Value, BatteryExpectedLifeYears), 1, 15); break;
                     case nameof(BatteryAutoTestDays): BatteryAutoTestDays = Clamp(ToInt(kv.Value, BatteryAutoTestDays), 0, 365); break;
+                    case nameof(BatteryTestFromHour): BatteryTestFromHour = Clamp(ToInt(kv.Value, BatteryTestFromHour), 0, 23); break;
+                    case nameof(BatteryTestToHour): BatteryTestToHour = Clamp(ToInt(kv.Value, BatteryTestToHour), 0, 23); break;
                     default: continue;
                 }
                 if (Describe(kv.Key) != before) changed.Add(kv.Key);

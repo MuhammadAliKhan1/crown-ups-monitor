@@ -304,7 +304,7 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
             <div class="rowi"><div class="l"><div class="t">Replace By</div><div class="d">Based on the expected life in Settings</div></div><div class="r"><span id="bhReplaceBy" style="color:var(--ink)">–</span></div></div>
             <div class="rowi"><div class="l"><div class="t">Power Cuts</div><div class="d" id="bhSince">–</div></div><div class="r"><span id="bhOutages" style="color:var(--ink)">–</span></div></div>
             <div class="rowi"><div class="l"><div class="t">Last Battery Test</div><div class="d">Manual or automatic</div></div><div class="r"><span id="bhLastTest" style="color:var(--ink)">–</span></div></div>
-            <div class="rowi"><div class="l"><div class="t">Next Automatic Test</div><div class="d" id="bhNextWhy">Only on mains with a full battery, 10:00–20:00</div></div><div class="r"><span id="bhNextTest" style="color:var(--ink)">–</span></div></div>
+            <div class="rowi"><div class="l"><div class="t">Next Automatic Test</div><div class="d" id="bhNextWhy">Only on mains with a full battery, during the test hours</div></div><div class="r"><span id="bhNextTest" style="color:var(--ink)">–</span></div></div>
           </div>
         </div>
       </div>
@@ -393,8 +393,10 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
             <div class="r"><input type="text" id="BatteryInstalledDate" placeholder="YYYY-MM-DD" maxlength="10" style="max-width:140px"></div></div>
           <div class="rowi"><div class="l"><div class="t">Expected Battery Life</div><div class="d">Sealed lead-acid UPS batteries usually last 3–5 years (less in hot rooms)</div></div>
             <div class="r"><span>Years</span><input type="number" id="BatteryExpectedLifeYears" min="1" max="15"></div></div>
-          <div class="rowi"><div class="l"><div class="t">Automatic Battery Test</div><div class="d">Every this many days (0 = off). 10 seconds on battery, only on mains with a full battery, 10:00–20:00.</div></div>
+          <div class="rowi"><div class="l"><div class="t">Automatic Battery Test</div><div class="d">Every this many days (0 = off). 10 seconds on battery, only on mains with a full battery, during the test hours below.</div></div>
             <div class="r"><span>Days</span><input type="number" id="BatteryAutoTestDays" min="0" max="365"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Automatic Test Hours</div><div class="d">The UPS beeps during the test, so choose hours when your PC is usually on and the beep won't disturb anyone. The same start and end time means any time.</div></div>
+            <div class="r"><span>From</span><select id="BatteryTestFromHour" aria-label="Automatic test from" style="width:auto"></select><span>to</span><select id="BatteryTestToHour" aria-label="Automatic test until" style="width:auto"></select></div></div>
         </div>
       </div>
 
@@ -964,7 +966,9 @@ async function refreshHistory(force) {
 /* ---------- settings ---------- */
 const SETTING_KEYS = ['ShutdownEnabled', 'ShutdownAfterSeconds', 'ShutdownAtBatteryPercent', 'ShutdownOnLowBattery', 'ShutdownAction', 'ShutdownWarningSeconds',
   'NotifyPowerEvents', 'NotifyConnectionEvents', 'OverloadPercent', 'UpsName', 'RatedWatts', 'Connection', 'SerialPort', 'UsbDeviceIds', 'PollSeconds', 'HistoryDays',
-  'BatteryInstalledDate', 'BatteryExpectedLifeYears', 'BatteryAutoTestDays'];
+  'BatteryInstalledDate', 'BatteryExpectedLifeYears', 'BatteryAutoTestDays', 'BatteryTestFromHour', 'BatteryTestToHour'];
+for (const id of ['BatteryTestFromHour', 'BatteryTestToHour'])
+  $(id).innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00${h === 0 ? ' (midnight)' : ''}</option>`).join('');
 
 async function loadSettings() {
   try {
@@ -1040,7 +1044,7 @@ async function refreshBattery() {
   $('bhNextTest').textContent = b.AutoTestDays <= 0 ? 'Off' : !b.NextAutoTest ? '–' : dueNow ? 'Due now' : 'From ' + dateTimeStr(b.NextAutoTest);
   // Why then, plus the conditions it always waits for.
   $('bhNextWhy').textContent = b.AutoTestDays <= 0 ? 'Turned off in Settings'
-    : (b.NextAutoTestReason ? b.NextAutoTestReason.charAt(0).toUpperCase() + b.NextAutoTestReason.slice(1) + '. ' : '') + 'Runs on mains with a full battery, 10:00–20:00.';
+    : (b.NextAutoTestReason ? b.NextAutoTestReason.charAt(0).toUpperCase() + b.NextAutoTestReason.slice(1) + '. ' : '') + `Runs on mains with a full battery, ${b.AutoTestHours || '10:00–20:00'}.`;
   $('bhTable').innerHTML = '<thead><tr><th>Date</th><th>Type</th><th class="num">Load</th><th class="num">Charging voltage</th><th class="num">Lowest on battery</th><th class="num">Drop</th><th class="num">Health</th></tr></thead><tbody>' +
     (b.Measurements.map(m => `<tr><td>${esc(dateTimeStr(m.Time))}</td><td style="color:var(--ink)">${m.Source === 'test' ? 'Battery test' : 'Power cut'}</td><td class="num">${fmt(m.LoadPercent, 0)} %</td>` +
       `<td class="num">${fmt(m.RestVoltage, 1)} V</td><td class="num">${fmt(m.LoadedVoltage, 1)} V</td><td class="num">${fmt(m.Drop, 2)} V</td>` +

@@ -264,6 +264,20 @@ namespace CrownUps.Tests
             }
         }
 
+        [Theory]
+        [InlineData(10, 20, false)]   // default hours: not in the evening
+        [InlineData(18, 23, true)]    // the owner's PC is on in the evening
+        public void AutomaticTestRunsOnlyDuringTheChosenHours(int from, int to, bool runs)
+        {
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["BatteryAutoTestDays"] = 30, ["BatteryTestFromHour"] = from, ["BatteryTestToHour"] = to }))
+            {
+                h.Now = new DateTime(2026, 12, 16, 21, 0, 0, DateTimeKind.Local).ToUniversalTime();
+                h.Tick();
+                h.Advance(11 * 60);
+                Assert.Equal(runs, h.Ups.Sent.Contains(MegatecCommand.TestQuick));
+            }
+        }
+
         [Fact]
         public void TestStartedFromTheDashboardIsNotReportedTwice()
         {

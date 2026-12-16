@@ -176,7 +176,7 @@ namespace CrownUps.Service
 
         /// <summary>
         /// When the next automatic test may run, and why then: the regular interval (or an earlier due time), at least 24 h after
-        /// a power cut, and at least 12 h after the battery was last used. The engine also waits for a full battery and 10:00–20:00.
+        /// a power cut, and at least 12 h after the battery was last used. The engine also waits for a full battery and the chosen test hours.
         /// Returns <see cref="DateTime.MaxValue"/> when automatic tests are off.
         /// </summary>
         public DateTime AutoTestDueUtc(AppSettings s, out string reason)
@@ -468,11 +468,13 @@ namespace CrownUps.Service
             public double OnBatterySeconds { get; set; }
             public long StatsSince { get; set; }
             public long LastTestTime { get; set; }
-            /// <summary>Earliest time the next automatic test can run (also moved into the 10:00–20:00 window); null when off.</summary>
+            /// <summary>Earliest time the next automatic test can run (also moved into the chosen test hours); null when off.</summary>
             public long? NextAutoTest { get; set; }
             /// <summary>Why it is then, in plain words.</summary>
             public string NextAutoTestReason { get; set; }
             public int AutoTestDays { get; set; }
+            /// <summary>Hours the automatic test may start, in words ("10:00–20:00" or "at any time").</summary>
+            public string AutoTestHours { get; set; }
             public object[] Measurements { get; set; }
         }
 
@@ -522,15 +524,14 @@ namespace CrownUps.Service
                 OnBatterySeconds = Math.Round(st.OnBatterySeconds),
                 StatsSince = st.StatsSince,
                 LastTestTime = st.LastTestTime,
-                AutoTestDays = s.BatteryAutoTestDays
+                AutoTestDays = s.BatteryAutoTestDays,
+                AutoTestHours = s.BatteryTestHoursText()
             };
             DateTime due = AutoTestDueUtc(s, out string reason);
             if (due != DateTime.MaxValue)
             {
-                // The engine only starts tests between 10:00 and 20:00 local time.
-                DateTime local = (due < _utcNow() ? _utcNow() : due).ToLocalTime();
-                if (local.Hour < 10) local = local.Date.AddHours(10);
-                else if (local.Hour >= 20) local = local.Date.AddDays(1).AddHours(10);
+                // The engine only starts tests during the chosen hours (local time).
+                DateTime local = s.NextBatteryTestTime((due < _utcNow() ? _utcNow() : due).ToLocalTime());
                 sum.NextAutoTest = new DateTimeOffset(local).ToUnixTimeMilliseconds();
                 sum.NextAutoTestReason = reason;
             }

@@ -148,6 +148,43 @@ namespace CrownUps.Tests
             var changed = s.Apply(new Dictionary<string, object> { ["ShutdownAfterSeconds"] = 60, ["ShutdownWarningSeconds"] = 20 });
             Assert.Equal(new[] { "ShutdownWarningSeconds" }, changed);
         }
+
+        [Theory]
+        [InlineData(10, 20, 9, false)]
+        [InlineData(10, 20, 10, true)]
+        [InlineData(10, 20, 19, true)]
+        [InlineData(10, 20, 20, false)]
+        [InlineData(18, 2, 17, false)]    // past midnight
+        [InlineData(18, 2, 23, true)]
+        [InlineData(18, 2, 1, true)]
+        [InlineData(18, 2, 2, false)]
+        [InlineData(7, 7, 3, true)]       // same start and end: any time
+        public void BatteryTestHours(int from, int to, int hour, bool allowed)
+        {
+            var s = new AppSettings { BatteryTestFromHour = from, BatteryTestToHour = to };
+            Assert.Equal(allowed, s.InBatteryTestHours(hour));
+        }
+
+        [Fact]
+        public void NextBatteryTestTimeMovesIntoTheChosenHours()
+        {
+            var s = new AppSettings { BatteryTestFromHour = 18, BatteryTestToHour = 23 };
+            var day = new DateTime(2026, 12, 16);
+            Assert.Equal(day.AddHours(18), s.NextBatteryTestTime(day.AddHours(10)));             // later today
+            Assert.Equal(day.AddHours(21.5), s.NextBatteryTestTime(day.AddHours(21.5)));         // already inside
+            Assert.Equal(day.AddDays(1).AddHours(18), s.NextBatteryTestTime(day.AddHours(23.2))); // tomorrow
+            Assert.Equal("18:00–23:00", s.BatteryTestHoursText());
+        }
+
+        [Fact]
+        public void BatteryTestHoursAreClamped()
+        {
+            var s = new AppSettings();
+            var changed = s.Apply(new Dictionary<string, object> { ["BatteryTestFromHour"] = "18", ["BatteryTestToHour"] = 30 });
+            Assert.Equal(18, s.BatteryTestFromHour);
+            Assert.Equal(23, s.BatteryTestToHour);
+            Assert.Equal(new[] { "BatteryTestFromHour", "BatteryTestToHour" }, changed);
+        }
     }
 
     public class SettingsStoreTests

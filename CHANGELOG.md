@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-16
+
+### Added
+- **Automatic Test Hours** in Settings → Battery: choose when the automatic battery test may run, for example 18:00 to 23:00
+  if your PC is mostly on in the evening. The hours can run past midnight (20:00 to 02:00), and the same start and end time
+  means any time. The default stays 10:00 to 20:00.
+
+### Changed
+- **Next Automatic Test** on the Battery page uses the chosen hours and shows them.
+
 ## [1.2.3] - 2026-12-13
 
 ### Changed
@@ -96,7 +106,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - First public release: a Windows service that shuts Windows down during a power cut, a tray app with a live dashboard, battery
   health, history, events, and an installer.
 
-[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.3...HEAD
+[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.4...HEAD
+[1.2.4]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.0...v1.2.1
