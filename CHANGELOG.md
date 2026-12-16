@@ -6,6 +6,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-17
+
+The dashboard was checked against WCAG 2.2 level AA, the accessibility standard also published as ISO/IEC 40500 and used by
+EN 301 549, and these problems were fixed.
+
+### Added
+- **Zoom In** button on the History page, next to Zoom Out. It zooms around the point you last clicked on a chart, so
+  zooming no longer needs a mouse drag.
+- Keyboard use: a "Skip to content" link, arrow keys (and Home / End) move between the page tabs, and a clear blue outline
+  shows where the keyboard focus is.
+- Screen readers announce a change of power status (power cut, power back, UPS disconnected) once. Every switch and box
+  is read with its name and description, and each History chart has a text summary (latest, lowest and highest value).
+- **Unsaved changes** appears next to Save Settings after you change something.
+
+### Changed
+- Grey text and the edges of boxes and switches are brighter, so they meet the contrast WCAG asks for. The red buttons
+  turn darker on hover so their white text stays readable.
+- The **?** help icons are buttons: click or press Enter to show the extra help under the title. They used to work only
+  when hovering with a mouse.
+- On the Battery page, the reason a measurement is **Not compared** is a numbered note under the table instead of a
+  hover-only tooltip.
+- **Battery Installed On** uses a date picker, and number boxes accept any whole number in range. For example, 12 s was
+  refused before, because only steps of 5 were allowed.
+- In a narrow window or at high zoom the page tabs move to their own row and nothing is cut off. Windows contrast themes
+  keep the switches, logo, save bar and chart labels visible. Animations stop when Windows is set to reduce motion.
+
+### Fixed
+- Dragging across a History chart to zoom in no longer highlights the chart's labels in blue. Clicking a chart also clears
+  any text that is still highlighted.
+- The top bar with the page tabs scrolled away on long pages (such as Settings). It now stays at the top.
+- Settings showed "Enabled" next to every switch, even when it was off. It now says Enabled or Disabled.
+- An emptied number box was saved as 0. For example, it turned the shutdown timer off. Empty boxes are now refused
+  before saving, and so is a battery date in the future.
+- Keyboard focus was lost when a time range, filter or the Battery Health tile was used, because those parts were
+  redrawn. It now stays on the same button. Buttons that open another page move focus to that page's heading.
+- The Battery Health tile on the Dashboard could only be clicked with a mouse. It is now a real button.
+- The UPS name in the top bar was meant to hide in narrower windows but never did.
+- Esc hides the chart tooltip.
+
 ## [1.2.5] - 2026-12-16
 
 ### Added
@@ -121,7 +160,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - First public release: a Windows service that shuts Windows down during a power cut, a tray app with a live dashboard, battery
   health, history, events, and an installer.
 
-[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.5...HEAD
+[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.6...HEAD
+[1.2.6]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.2...v1.2.3

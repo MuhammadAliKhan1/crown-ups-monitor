@@ -16,10 +16,12 @@
   --hover: #323232;
   --line: #1c1c1c;        /* 2px gaps between cells */
   --ink: #ececec;
-  --ink-2: #a3a3a3;
-  --ink-3: #7c7c7c;
+  --ink-2: #b0b0b0;       /* 6.6:1 on panels */
+  --ink-3: #959595;       /* 4.8:1 on panels: the lowest that passes WCAG AA for small text */
   --accent: #e0182d;
-  --accent-hover: #f0283d;
+  --accent-hover: #c8142a; /* darker, so white text keeps 4.5:1 */
+  --focus: #5aa9ff;
+  --control-edge: #787878; /* 3:1 against panels, so inputs and switches are visible (WCAG 1.4.11) */
   --s1: #338ced; --s2: #e76624;
   --grid: #383838; --axis: #4a4a4a;
   --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
@@ -28,7 +30,17 @@
   --input: #1f1f1f;
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+/* min-height, not height: a body fixed at one screen tall let the sticky top bar scroll away on long pages. */
+html, body { min-height: 100%; }
+/* Keep focused elements clear of the sticky top bar and the settings save bar (WCAG 2.4.11). */
+html { scroll-padding-top: 112px; scroll-padding-bottom: 76px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mainnav button:focus-visible, .subnav button:focus-visible, button.r:focus-visible, button.cell:focus-visible,
+.panel-foot button:focus-visible, .expander:focus-visible { outline-offset: -3px; }
+[tabindex="-1"]:focus { outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip { position: absolute; left: 8px; top: -60px; z-index: 50; background: var(--accent); color: #fff; padding: 10px 16px; text-decoration: none; }
+.skip:focus { top: 8px; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
 button { font: inherit; color: inherit; }
 a { color: var(--s1); }
@@ -40,9 +52,8 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .bar1 { display: flex; align-items: stretch; height: 56px; background: var(--bar); box-shadow: 0 1px 0 rgba(0,0,0,.35); }
 .logo { width: 56px; background: var(--accent); display: grid; place-items: center; flex: none; }
 .logo svg { width: 30px; height: 30px; }
-.mainnav { display: flex; align-items: stretch; margin-left: 18px; }
+.mainnav { display: flex; align-items: stretch; margin-left: 18px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .mainnav button { background: none; border: 0; padding: 0 16px; font-size: 18px; color: var(--ink-2); cursor: pointer; position: relative; white-space: nowrap; }
-@media (max-width: 1050px) { .upsname { display: none; } .mainnav button { padding: 0 11px; font-size: 16px; } .mainnav button[aria-selected="true"]::after { left: 11px; right: 11px; } }
 .mainnav button:hover { color: var(--ink); }
 .mainnav button[aria-selected="true"] { color: var(--ink); }
 .mainnav button[aria-selected="true"]::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; height: 3px; background: var(--accent); }
@@ -54,14 +65,25 @@ code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-siz
 .upsname { display: flex; flex-direction: column; justify-content: center; padding: 0 20px; border-left: 1px solid #1f1f1f; color: var(--ink-2); font-size: 12px; line-height: 1.3; }
 .upsname b { color: var(--ink); font-weight: 600; font-size: 13px; }
 .bar2 { display: flex; align-items: stretch; height: 46px; background: var(--subbar); padding-left: 2px; border-bottom: 1px solid #191919; }
-.subnav { display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+.subnav { display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; flex: 1 1 auto; min-width: 0; }
+.subnav .push { margin-left: auto; }
 .subnav button { background: none; border: 0; padding: 0 16px; font-size: 16px; color: var(--ink-2); cursor: pointer; position: relative; white-space: nowrap; flex: none; }
 .subnav .label.zoomed { font-size: 13px; font-weight: 400; color: var(--ink-2); white-space: nowrap; margin-left: auto; padding-right: 4px; }
 .subnav button:hover { color: var(--ink); }
-.subnav button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
-.subnav button[aria-pressed="true"]::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; height: 3px; background: var(--accent); }
+.subnav button[aria-pressed="true"], .subnav button[aria-current="location"] { color: var(--ink); font-weight: 600; }
+.subnav button[aria-pressed="true"]::after, .subnav button[aria-current="location"]::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: 0; height: 3px; background: var(--accent); }
 .subnav .label { display: flex; align-items: center; padding: 0 16px; font-size: 16px; font-weight: 600; }
 .subnav .label::after { content: ""; }
+/* After the rules above, so it wins (it used to come first and never took effect). */
+@media (max-width: 1050px) { .upsname { display: none; } .mainnav button { padding: 0 11px; font-size: 16px; } .mainnav button[aria-selected="true"]::after { left: 11px; right: 11px; }
+  .subnav button { padding: 0 10px; font-size: 15px; } .subnav button[aria-pressed="true"]::after, .subnav button[aria-current="location"]::after { left: 10px; right: 10px; } }
+/* Narrow window or large zoom: page tabs get their own row instead of being squeezed. */
+@media (max-width: 640px) {
+  html { scroll-padding-top: 150px; }
+  .bar1 { flex-wrap: wrap; height: auto; }
+  .logo { height: 46px; width: 46px; }
+  .mainnav { order: 3; flex: 1 1 100%; margin-left: 0; height: 46px; border-top: 1px solid #1f1f1f; }
+}
 
 /* ---------- page ---------- */
 main { padding: 24px 28px 40px; }
@@ -84,6 +106,9 @@ main { padding: 24px 28px 40px; }
 .cell .val { font-size: 21px; color: var(--ink); margin-top: 2px; line-height: 1.25; }
 .cell .val .unit { font-size: 14px; color: var(--ink-2); margin-left: 3px; }
 .cell .sub { color: var(--ink-3); font-size: 12px; margin-top: 3px; }
+button.cell { border: 0; width: 100%; font: inherit; color: inherit; cursor: pointer; }
+button.cell > span { display: block; }
+button.cell:hover { background: var(--hover); }
 .meter { height: 6px; width: 70%; max-width: 220px; margin: 8px auto 0; background: #3a3a3a; overflow: hidden; }
 .meter > i { display: block; height: 100%; }
 .panel-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: var(--line); border-top: 2px solid var(--line); }
@@ -117,14 +142,20 @@ button.r { border: 0; cursor: pointer; text-align: left; width: 100%; }
 button.r:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 button.r:disabled { cursor: not-allowed; opacity: .55; }
 .r svg.ic { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; flex: none; }
-.help { width: 17px; height: 17px; border: 1.5px solid var(--ink-2); border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; color: var(--ink-2); cursor: help; flex: none; }
-.r input[type=number], .r input[type=text], .r select { font: inherit; background: var(--input); color: var(--ink); border: 1px solid #3c3c3c; padding: 6px 8px; min-width: 0; }
+.help { width: 20px; height: 20px; padding: 0; background: none; border: 1.5px solid var(--ink-2); border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; line-height: 1; color: var(--ink-2); cursor: pointer; flex: none; position: relative; }
+.help::before { content: ""; position: absolute; inset: -4px; }  /* 28 px target (WCAG 2.5.8) */
+.help:hover, .help[aria-expanded="true"] { color: var(--ink); border-color: var(--ink); }
+.helptext { color: var(--ink-2) !important; margin-top: 6px !important; max-width: 60ch; }
+.r input[type=number], .r input[type=text], .r input[type=date], .r select { font: inherit; background: var(--input); color: var(--ink); border: 1px solid var(--control-edge); padding: 6px 8px; min-width: 0; }
 .r input[type=number] { width: 110px; text-align: right; }
 .r input[type=text], .r select { width: 100%; max-width: 280px; }
+.r input:user-invalid { border-color: var(--critical-text); }
+::placeholder { color: var(--ink-3); opacity: 1; }
 .r select option { background: #262626; }
 .toggle { position: relative; width: 36px; height: 20px; flex: none; }
 .toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
-.toggle span { position: absolute; inset: 0; background: #4a4a4a; border-radius: 999px; cursor: pointer; transition: .15s; }
+.toggle span { position: absolute; inset: 0; background: var(--control-edge); border-radius: 999px; cursor: pointer; transition: .15s; }
+.toggle span::after { content: ""; position: absolute; inset: -3px -2px; }  /* 26 px tall target */
 .toggle span::before { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
 .toggle input:checked + span { background: var(--accent); }
 .toggle input:checked + span::before { transform: translateX(16px); }
@@ -134,7 +165,7 @@ button.r:disabled { cursor: not-allowed; opacity: .55; }
 .result.ok { color: var(--good-text); }
 .result.err { color: var(--critical-text); }
 
-.btn-outline { background: transparent; border: 1px solid #5a5a5a; color: var(--ink); padding: 8px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 10px; font-size: 14px; text-decoration: none; }
+.btn-outline { background: transparent; border: 1px solid #767676; color: var(--ink); padding: 8px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 10px; font-size: 14px; text-decoration: none; }
 .btn-outline:hover { background: var(--hover); }
 .btn-red { border: 0; padding: 10px 22px; cursor: pointer; font-weight: 600; }
 .btn-flat { background: #353535; border: 0; padding: 10px 18px; cursor: pointer; color: var(--ink); }
@@ -153,7 +184,7 @@ svg.shield { width: 13px; height: 13px; fill: currentColor; stroke: none; vertic
 .events.short { max-height: 330px; overflow: auto; }
 
 /* charts */
-.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 2px; background: var(--line); }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap: 2px; background: var(--line); }
 .chart { position: relative; background: var(--panel); padding: 14px 16px 10px; }
 .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .chart-title { font-size: 14px; color: var(--ink); }
@@ -161,7 +192,7 @@ svg.shield { width: 13px; height: 13px; fill: currentColor; stroke: none; vertic
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 12px; height: 2px; display: inline-block; }
-.chart svg { display: block; width: 100%; height: 200px; overflow: visible; touch-action: none; margin-top: 6px; }
+.chart svg { display: block; width: 100%; height: 200px; overflow: visible; touch-action: none; margin-top: 6px; user-select: none; -webkit-user-select: none; }
 .chart svg text { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chart svg .end-label { fill: var(--ink); font-weight: 600; }
 .tip { position: absolute; pointer-events: none; background: #333; border: 1px solid #444; padding: 6px 9px; font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.4); white-space: nowrap; display: none; z-index: 5; }
@@ -186,35 +217,74 @@ td:first-child { color: var(--ink-2); }
 .savebar .msg.err { color: var(--critical-text); }
 .settings-group + .settings-group { margin-top: 26px; }
 footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.6; }
+.notes { margin: 0; padding: 8px 16px 10px 34px; background: var(--panel); color: var(--ink-2); font-size: 12px; border-top: 2px solid var(--line); }
+
+/* Narrow windows and large zoom (WCAG 1.4.10 Reflow): one column, nothing cut off. */
+@media (max-width: 640px) {
+  main { padding: 16px 12px 32px; }
+  .rowi { grid-template-columns: minmax(0, 1fr); }
+  .rowi > .r { padding: 8px 16px; flex-wrap: wrap; }
+  .events li { grid-template-columns: 12px minmax(0, 1fr); }
+  .events li .msg { grid-column: 2; }
+  .sect-head { flex-wrap: wrap; }
+  .conn { padding: 0 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
+}
+/* Windows contrast themes: keep switches, meters, dots and charts visible. */
+@media (forced-colors: active) {
+  .toggle span { forced-color-adjust: none; background: Canvas; border: 1px solid CanvasText; }
+  .toggle span::before { background: CanvasText; top: 2px; left: 2px; }
+  .toggle input:checked + span { background: Highlight; border-color: Highlight; }
+  .toggle input:checked + span::before { background: HighlightText; }
+  .toggle input:disabled + span { border-color: GrayText; }
+  .meter { forced-color-adjust: none; background: Canvas; border: 1px solid CanvasText; }
+  .meter > i { background: Highlight !important; }
+  .conn .dot, .events .ico, .legend i, .band-key i, .tip .row i, .status-badge, .chart svg { forced-color-adjust: none; }
+  .mainnav button[aria-selected="true"]::after, .subnav button[aria-pressed="true"]::after, .subnav button[aria-current="location"]::after { forced-color-adjust: none; background: Highlight; }
+  .r input, .r select, .help, .btn-outline, .btn-flat, .btn-red, .panel-foot button, .expander, button.r, button.cell { border: 1px solid ButtonText; }
+  .chart svg text, .chart svg .end-label { fill: CanvasText; }
+  .logo { forced-color-adjust: none; }
+  /* Its fading background would otherwise vanish and let the rows show through. */
+  .savebar { forced-color-adjust: none; background: Canvas; border-top: 1px solid CanvasText; }
+  .savebar > * { forced-color-adjust: auto; }
+}
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<!-- Screen readers hear important changes (power cut, connection) once, not every refresh. -->
+<div class="sr-only" id="announcer" role="status"></div>
+<div class="sr-only" id="alerter" role="alert"></div>
+<span id="adminNote" hidden>Needs Windows administrator approval.</span>
 
 <header class="appbar">
+  <h1 class="sr-only">Crown UPS Monitor</h1>
   <div class="bar1">
     <div class="logo" title="Crown UPS Monitor">
       <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="5" y="10" width="19" height="13" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><rect x="24" y="13.5" width="3" height="6" fill="#fff"/><path d="M16.2 11.5 11 17.2h3.6l-1.8 4.5 6-6.3h-3.6l1.9-3.9z" fill="#fff"/></svg>
     </div>
-    <nav class="mainnav" role="tablist" id="mainnav">
-      <button role="tab" data-page="dashboard" aria-selected="true">Dashboard</button>
-      <button role="tab" data-page="history" aria-selected="false">History</button>
-      <button role="tab" data-page="battery" aria-selected="false">Battery</button>
-      <button role="tab" data-page="events" aria-selected="false">Events</button>
-      <button role="tab" data-page="settings" aria-selected="false">Settings</button>
-      <button role="tab" data-page="details" aria-selected="false">UPS Details</button>
+    <nav class="mainnav" role="tablist" aria-label="Pages" id="mainnav">
+      <button role="tab" id="tab-dashboard" aria-controls="page-dashboard" data-page="dashboard" aria-selected="true">Dashboard</button>
+      <button role="tab" id="tab-history" aria-controls="page-history" data-page="history" aria-selected="false" tabindex="-1">History</button>
+      <button role="tab" id="tab-battery" aria-controls="page-battery" data-page="battery" aria-selected="false" tabindex="-1">Battery</button>
+      <button role="tab" id="tab-events" aria-controls="page-events" data-page="events" aria-selected="false" tabindex="-1">Events</button>
+      <button role="tab" id="tab-settings" aria-controls="page-settings" data-page="settings" aria-selected="false" tabindex="-1">Settings</button>
+      <button role="tab" id="tab-details" aria-controls="page-details" data-page="details" aria-selected="false" tabindex="-1">UPS Details</button>
     </nav>
     <div class="spacer"></div>
-    <div class="conn" id="conn" role="status"><span class="dot"></span><span id="connText">Connecting…</span></div>
+    <div class="conn" id="conn"><span class="dot" aria-hidden="true"></span><span id="connText">Connecting…</span></div>
     <div class="upsname"><b id="upsName">Crown UPS Monitor</b><span id="upsTransport">–</span></div>
   </div>
   <div class="bar2"><div class="subnav" id="subnav"></div></div>
 </header>
 
-<main>
+<main id="main" tabindex="-1">
   <div class="banner" id="dryRunBanner" hidden><b>Test mode.</b> The service is running with <code>--dry-run</code>: it logs what it would do but will not shut Windows down.</div>
 
   <!-- ================= DASHBOARD ================= -->
-  <section class="page active" id="page-dashboard">
+  <section class="page active" id="page-dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
     <div class="cols">
       <div>
         <div class="sect-head"><h2>Power Status</h2></div>
@@ -233,15 +303,18 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
 
           <div class="rows panel">
             <div class="rowi">
-              <div class="l"><div class="t" data-admin>Automatic Shutdown <span class="help" title="Shuts Windows down cleanly when the power has been out for the set time.">?</span></div><div class="d">Turns Windows off safely during a power cut</div></div>
+              <div class="l"><div class="t" data-admin>Automatic Shutdown <button type="button" class="help" aria-expanded="false" aria-controls="help-shutdown" aria-label="More about Automatic Shutdown">?</button></div><div class="d">Turns Windows off safely during a power cut</div>
+                <div class="d helptext" id="help-shutdown" hidden>Shuts Windows down cleanly when the power has been out for the set time.</div></div>
               <div class="r"><span id="quickShutdownText">–</span><label class="toggle"><input type="checkbox" id="quickShutdown"><span></span></label></div>
             </div>
             <div class="rowi">
-              <div class="l"><div class="t">Alarm Beep <span class="help" title="Switches the UPS alarm between muted and unmuted. The UPS does not report which state it is in; run a quick battery test and listen to check.">?</span></div><div class="d">Switch the power-cut beep between muted and unmuted</div></div>
+              <div class="l"><div class="t">Alarm Beep <button type="button" class="help" aria-expanded="false" aria-controls="help-beep" aria-label="More about Alarm Beep">?</button></div><div class="d">Switch the power-cut beep between muted and unmuted</div>
+                <div class="d helptext" id="help-beep" hidden>The UPS does not report whether its alarm is muted. To check, run a quick battery test and listen.</div></div>
               <button class="r" data-admin data-cmd="beeper.toggle"><span>Mute / Unmute Alarm</span><svg class="ic" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
             </div>
             <div class="rowi">
-              <div class="l"><div class="t">Battery Test <span class="help" title="The UPS switches to battery for about 10 seconds. It does not trigger the automatic shutdown.">?</span></div><div class="d">Runs the UPS on battery for about 10 seconds</div></div>
+              <div class="l"><div class="t">Battery Test <button type="button" class="help" aria-expanded="false" aria-controls="help-test" aria-label="More about Battery Test">?</button></div><div class="d">Runs the UPS on battery for about 10 seconds</div>
+                <div class="d helptext" id="help-test" hidden>The UPS beeps during the test. It does not trigger the automatic shutdown, and the result is added to Battery Health.</div></div>
               <button class="r" data-admin data-cmd="test.quick" data-confirm="Run a quick battery test? The UPS switches to battery for about 10 seconds. This does not trigger the automatic shutdown."><span>Run Quick Test</span><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
             </div>
             <div class="rowi">
@@ -261,7 +334,8 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
             <button class="expander" data-goto="history"><svg class="chev" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg>Power History</button>
           </div>
           <div class="panel">
-            <div class="cells c2" id="tilesBattery"></div>
+            <div class="cells c2"><div id="tilesBattery" style="display:contents"></div>
+              <button type="button" class="cell" id="bhTile" data-goto="battery"><span class="lbl">Battery Health</span><span class="sr-only">: </span><span class="val" id="bhTileVal">–</span><span class="sr-only">. </span><span class="sub" id="bhTileSub"></span></button></div>
             <button class="expander" data-goto="details"><svg class="chev" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg>More Details</button>
           </div>
         </div>
@@ -269,19 +343,19 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
     </div>
 
     <div class="sect-head" style="margin-top:28px"><h2>Recent Events</h2><button class="btn-outline" data-goto="events">All Events <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button></div>
-    <ol class="events short panel" id="recentEvents"></ol>
+    <ol class="events short panel" id="recentEvents" tabindex="0" aria-label="Recent events"></ol>
   </section>
 
   <!-- ================= HISTORY ================= -->
-  <section class="page" id="page-history">
-    <div class="sect-head"><h2>History</h2><span class="band-key"><i></i>Shaded = running on UPS battery · drag across a chart to zoom in, double-click to zoom out</span></div>
+  <section class="page" id="page-history" role="tabpanel" aria-labelledby="tab-history">
+    <div class="sect-head"><h2>History</h2><span class="band-key"><i></i>Shaded = running on UPS battery · drag across a chart or use Zoom In; double-click or Zoom Out to go back</span></div>
     <div class="charts panel" id="charts"></div>
     <div class="sect-head" style="margin-top:28px"><h2>Readings Table</h2><span class="muted" style="font-size:13px">Latest 30 points of the selected range</span></div>
     <div class="panel scroll-x" id="recentTable"></div>
   </section>
 
   <!-- ================= BATTERY ================= -->
-  <section class="page" id="page-battery">
+  <section class="page" id="page-battery" role="tabpanel" aria-labelledby="tab-battery">
     <div class="cols">
       <div>
         <div class="sect-head"><h2>Battery Health</h2></div>
@@ -297,7 +371,7 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
               <button class="red" id="bhTest" data-admin>Run Battery Test <svg class="chev" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
             </div>
           </div>
-          <div class="result" id="bhReasons" style="background:var(--panel)"></div>
+          <div class="result" id="bhReasons" role="status" style="background:var(--panel)"></div>
           <div class="rows panel">
             <div class="rowi"><div class="l"><div class="t">Battery Age</div><div class="d" id="bhInstalled">–</div></div>
               <div class="r" style="flex-direction:column;align-items:stretch;justify-content:center;gap:6px"><span id="bhAge" style="color:var(--ink)">–</span><div class="meter" style="width:100%;max-width:none;margin:0"><i id="bhAgeBar"></i></div></div></div>
@@ -313,9 +387,9 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
         <div class="stack">
           <div class="panel chart" id="bhChart" style="padding:14px 16px 10px">
             <div class="chart-head"><span class="chart-title">Health score <span>(%)</span></span><span class="legend"><span><i style="background:var(--s1)"></i>Battery test</span><span><i style="background:var(--s2)"></i>Power cut</span></span></div>
-            <svg role="img" aria-label="Battery health score per measurement"></svg>
+            <svg role="img" aria-label="Battery health score per measurement. The table below lists every measurement."></svg>
           </div>
-          <div class="panel scroll-x"><table id="bhTable"></table></div>
+          <div class="panel scroll-x"><table id="bhTable"></table><ol class="notes" id="bhNotes" aria-label="Why some measurements are not compared" hidden></ol></div>
           <div class="result" style="background:var(--panel);line-height:1.6">
             <b style="color:var(--ink)">How this works.</b> The UPS doesn't report battery health, so the app measures it. When the UPS runs on its battery,
             the app records how far the voltage drops from the charging voltage to its lowest point under load. An ageing battery drops further under the same load,
@@ -329,30 +403,30 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
   </section>
 
   <!-- ================= EVENTS ================= -->
-  <section class="page" id="page-events">
+  <section class="page" id="page-events" role="tabpanel" aria-labelledby="tab-events">
     <div class="sect-head"><h2>Events</h2><span class="muted" style="font-size:13px">Saved in <code>C:\ProgramData\CrownUPS\logs\events.log</code></span></div>
     <ol class="events panel" id="allEvents"></ol>
   </section>
 
   <!-- ================= SETTINGS ================= -->
-  <section class="page" id="page-settings">
+  <section class="page" id="page-settings" role="tabpanel" aria-labelledby="tab-settings">
     <div class="banner info" id="readOnlyBanner" hidden>Settings are read-only in a web browser. Open <b>Crown UPS Monitor</b> from the tray icon to change them; every change needs administrator approval.</div>
     <form id="settingsForm" autocomplete="off">
       <div class="settings-group" id="grp-shutdown">
         <div class="sect-head"><h2>Automatic Shutdown</h2></div>
         <div class="rows panel">
           <div class="rowi"><div class="l"><div class="t">Shut Down During a Power Cut</div><div class="d">Closes Windows cleanly before the battery runs out</div></div>
-            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="ShutdownEnabled"><span></span></label></div></div>
+            <div class="r"><span class="state">Enabled</span><label class="toggle"><input type="checkbox" id="ShutdownEnabled"><span></span></label></div></div>
           <div class="rowi"><div class="l"><div class="t">Seconds on Battery</div><div class="d">0 turns the timer off. 60 s rides out short flickers.</div></div>
-            <div class="r"><span>Seconds</span><input type="number" id="ShutdownAfterSeconds" min="0" max="3600" step="5"></div></div>
+            <div class="r"><span>Seconds</span><input type="number" required id="ShutdownAfterSeconds" min="0" max="3600"></div></div>
           <div class="rowi"><div class="l"><div class="t">Battery Percentage</div><div class="d">Also shut down at this % (0 = off). Estimated from voltage.</div></div>
-            <div class="r"><span>Percent</span><input type="number" id="ShutdownAtBatteryPercent" min="0" max="90" step="5"></div></div>
+            <div class="r"><span>Percent</span><input type="number" required id="ShutdownAtBatteryPercent" min="0" max="90"></div></div>
           <div class="rowi"><div class="l"><div class="t">Low Battery Signal</div><div class="d">Shut down when the UPS reports low battery</div></div>
-            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="ShutdownOnLowBattery"><span></span></label></div></div>
+            <div class="r"><span class="state">Enabled</span><label class="toggle"><input type="checkbox" id="ShutdownOnLowBattery"><span></span></label></div></div>
           <div class="rowi"><div class="l"><div class="t">Action</div><div class="d">Hibernate keeps open apps but needs hibernation enabled</div></div>
             <div class="r"><select id="ShutdownAction"><option value="shutdown">Shut down</option><option value="hibernate">Hibernate</option></select></div></div>
           <div class="rowi"><div class="l"><div class="t">Warning Time</div><div class="d">Windows shows a message for this long. Power returning cancels it.</div></div>
-            <div class="r"><span>Seconds</span><input type="number" id="ShutdownWarningSeconds" min="0" max="300"></div></div>
+            <div class="r"><span>Seconds</span><input type="number" required id="ShutdownWarningSeconds" min="0" max="300"></div></div>
         </div>
       </div>
 
@@ -360,11 +434,11 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
         <div class="sect-head"><h2>Notifications</h2></div>
         <div class="rows panel">
           <div class="rowi"><div class="l"><div class="t">Power Events</div><div class="d">Power cut, power restored, shutdown, low battery, high load</div></div>
-            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="NotifyPowerEvents"><span></span></label></div></div>
+            <div class="r"><span class="state">Enabled</span><label class="toggle"><input type="checkbox" id="NotifyPowerEvents"><span></span></label></div></div>
           <div class="rowi"><div class="l"><div class="t">Connection Events</div><div class="d">UPS disconnected or reconnected</div></div>
-            <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="NotifyConnectionEvents"><span></span></label></div></div>
+            <div class="r"><span class="state">Enabled</span><label class="toggle"><input type="checkbox" id="NotifyConnectionEvents"><span></span></label></div></div>
           <div class="rowi"><div class="l"><div class="t">High Load Warning</div><div class="d">Warn when load reaches this % (0 = off)</div></div>
-            <div class="r"><span>Percent</span><input type="number" id="OverloadPercent" min="0" max="100" step="5"></div></div>
+            <div class="r"><span>Percent</span><input type="number" required id="OverloadPercent" min="0" max="100"></div></div>
         </div>
       </div>
 
@@ -374,15 +448,15 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
           <div class="rowi"><div class="l"><div class="t">UPS Name</div><div class="d">Shown in the app</div></div>
             <div class="r"><input type="text" id="UpsName" maxlength="80"></div></div>
           <div class="rowi"><div class="l"><div class="t">Rated Power</div><div class="d">Used to show load in watts. The CMUS-1200-M is 720 W.</div></div>
-            <div class="r"><span>Watts</span><input type="number" id="RatedWatts" min="0" max="100000" step="10"></div></div>
+            <div class="r"><span>Watts</span><input type="number" required id="RatedWatts" min="0" max="100000"></div></div>
           <div class="rowi"><div class="l"><div class="t">Connection</div><div class="d">USB cable, or an RS-232 serial cable</div></div>
             <div class="r"><select id="Connection"><option value="usb">USB</option><option value="serial">RS-232 serial (COM port)</option></select></div></div>
           <div class="rowi" id="serialField"><div class="l"><div class="t">Serial Port</div><div class="d">The app never probes serial ports on its own</div></div>
             <div class="r"><select id="SerialPort"></select></div></div>
           <div class="rowi" id="usbField"><div class="l"><div class="t">USB IDs (VID:PID)</div><div class="d" id="usbHelp">0001:0000 is the Megatec MEC0003 chip used by Crown UPSes</div></div>
             <div class="r"><input type="text" id="UsbDeviceIds" maxlength="200"></div></div>
-          <div class="rowi"><div class="l"><div class="t">Read Interval</div><div class="d">How often the UPS is read</div></div>
-            <div class="r"><span>Seconds</span><input type="number" id="PollSeconds" min="1" max="30"></div></div>
+          <div class="rowi"><div class="l"><div class="t">Read Interval</div><div class="d">How often the UPS is read. Keep it at 2 s or more: faster reading can make the USB connection drop.</div></div>
+            <div class="r"><span>Seconds</span><input type="number" required id="PollSeconds" min="1" max="30"></div></div>
         </div>
       </div>
 
@@ -390,13 +464,13 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
         <div class="sect-head"><h2>Battery</h2></div>
         <div class="rows panel">
           <div class="rowi"><div class="l"><div class="t">Battery Installed On</div><div class="d">The date the current battery was bought or fitted. Change it when you replace the battery.</div></div>
-            <div class="r"><input type="text" id="BatteryInstalledDate" placeholder="YYYY-MM-DD" maxlength="10" style="max-width:140px"></div></div>
+            <div class="r"><input type="date" id="BatteryInstalledDate" required min="2000-01-01" style="width:auto"></div></div>
           <div class="rowi"><div class="l"><div class="t">Expected Battery Life</div><div class="d">Sealed lead-acid UPS batteries usually last 3–5 years (less in hot rooms)</div></div>
-            <div class="r"><span>Years</span><input type="number" id="BatteryExpectedLifeYears" min="1" max="15"></div></div>
+            <div class="r"><span>Years</span><input type="number" required id="BatteryExpectedLifeYears" min="1" max="15"></div></div>
           <div class="rowi"><div class="l"><div class="t">Automatic Battery Test</div><div class="d">Every this many days (0 = off). 10 seconds on battery, only on mains with a full battery, during the test hours below.</div></div>
-            <div class="r"><span>Days</span><input type="number" id="BatteryAutoTestDays" min="0" max="365"></div></div>
+            <div class="r"><span>Days</span><input type="number" required id="BatteryAutoTestDays" min="0" max="365"></div></div>
           <div class="rowi"><div class="l"><div class="t">Automatic Test Hours</div><div class="d">The UPS beeps during the test, so choose hours when your PC is usually on and the beep won't disturb anyone. The same start and end time means any time.</div></div>
-            <div class="r"><span>From</span><select id="BatteryTestFromHour" aria-label="Automatic test from" style="width:auto"></select><span>to</span><select id="BatteryTestToHour" aria-label="Automatic test until" style="width:auto"></select></div></div>
+            <div class="r"><span>From</span><select id="BatteryTestFromHour" aria-label="Automatic test hours, from" style="width:auto"></select><span>to</span><select id="BatteryTestToHour" aria-label="Automatic test hours, until" style="width:auto"></select></div></div>
         </div>
       </div>
 
@@ -404,7 +478,7 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
         <div class="sect-head"><h2>Data</h2></div>
         <div class="rows panel">
           <div class="rowi"><div class="l"><div class="t">Keep History</div><div class="d">Daily CSV files in <code>C:\ProgramData\CrownUPS\history</code></div></div>
-            <div class="r"><span>Days</span><input type="number" id="HistoryDays" min="1" max="3650"></div></div>
+            <div class="r"><span>Days</span><input type="number" required id="HistoryDays" min="1" max="3650"></div></div>
         </div>
       </div>
 
@@ -420,7 +494,7 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
       <div class="sect-head"><h2>Desktop App</h2></div>
       <div class="rows panel">
         <div class="rowi"><div class="l"><div class="t">Start When I Sign In</div><div class="d">Opens minimized to the system tray</div></div>
-          <div class="r"><span>Enabled</span><label class="toggle"><input type="checkbox" id="StartWithWindows"><span></span></label></div></div>
+          <div class="r"><span class="state">Enabled</span><label class="toggle"><input type="checkbox" id="StartWithWindows"><span></span></label></div></div>
         <div class="rowi"><div class="l"><div class="t">Test Notification</div><div class="d">If nothing appears, check Windows Settings → System → Notifications</div></div>
           <button class="r" type="button" id="testNotify"><span>Send Test Notification</span><svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg></button></div>
       </div>
@@ -429,7 +503,7 @@ footer { color: var(--ink-3); font-size: 12px; margin-top: 28px; line-height: 1.
   </section>
 
   <!-- ================= DETAILS ================= -->
-  <section class="page" id="page-details">
+  <section class="page" id="page-details" role="tabpanel" aria-labelledby="tab-details">
     <div class="cols">
       <div>
         <div class="sect-head"><h2>Live Values</h2></div>
@@ -528,39 +602,109 @@ const SHIELD = '<svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><titl
 document.querySelectorAll('[data-admin]').forEach(el =>
   (el.querySelector('span') && el.tagName === 'BUTTON' ? el.querySelector('span') : el).insertAdjacentHTML('afterbegin', SHIELD));
 
+/* ---------- accessibility helpers ---------- */
+// Icons inside buttons are decoration; the button text names the button.
+document.querySelectorAll('svg.chev, svg.ic').forEach(s => s.setAttribute('aria-hidden', 'true'));
+const addDescribedBy = (el, id) => el.setAttribute('aria-describedby', ((el.getAttribute('aria-describedby') || '') + ' ' + id).trim());
+// Every switch, box and list in a settings row gets the row title as its name and the grey line as its description
+// (WCAG 1.3.1 / 4.1.2: before this, screen readers announced just "checkbox" or "edit text").
+let uid = 0;
+document.querySelectorAll('.rowi').forEach(row => {
+  const t = row.querySelector('.l .t'), d = row.querySelector('.l .d:not(.helptext)');
+  if (!t) return;
+  const name = [...t.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+  if (d && !d.id) d.id = 'desc-' + (++uid);
+  row.querySelectorAll('.r input, .r select, button.r').forEach(c => {
+    if (c.tagName !== 'BUTTON' && !c.hasAttribute('aria-label')) c.setAttribute('aria-label', name);
+    if (d) addDescribedBy(c, d.id);
+    if (t.hasAttribute('data-admin')) addDescribedBy(c, 'adminNote');
+  });
+});
+document.querySelectorAll('button[data-admin]').forEach(b => addDescribedBy(b, 'adminNote'));
+// "?" buttons show or hide the extra help under the row title (works with keyboard and touch, unlike a hover tooltip).
+document.addEventListener('click', e => {
+  const h = e.target.closest('.help');
+  if (!h) return;
+  const open = h.getAttribute('aria-expanded') !== 'true';
+  h.setAttribute('aria-expanded', open);
+  $(h.getAttribute('aria-controls')).hidden = !open;
+});
+/** Writes text only when it changed, so screen readers don't repeat a status line on every refresh. */
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+/** Tells screen reader users about an important change once (polite, or at once when urgent). */
+function announce(text, urgent) {
+  const el = $(urgent ? 'alerter' : 'announcer');
+  el.textContent = '';
+  setTimeout(() => { el.textContent = text; }, 60);
+}
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Moves keyboard focus to a heading without scrolling (after jumping to another page or section). */
+function focusHeading(h) { if (!h) return; h.tabIndex = -1; h.focus({ preventScroll: true }); }
+
 /* ---------- navigation ---------- */
 const SUBNAV = {
   dashboard: () => `<span class="label">Overview</span>`,
   history: () => [[15, '15 Minutes'], [60, '1 Hour'], [360, '6 Hours'], [1440, '24 Hours'], [10080, '7 Days'], [43200, '30 Days']]
       .map(([m, l]) => `<button data-min="${m}" aria-pressed="${!zoom && m === rangeMin}">${l}</button>`).join('') +
-    (zoom ? `<span class="label zoomed">${esc(rangeText(zoom.from, zoom.to))}</span><button data-zoom="out">Zoom Out</button><button data-zoom="reset">Reset Zoom</button>` : ''),
+    // Zoom In / Zoom Out buttons do what dragging and double-clicking do, without dragging (WCAG 2.5.7).
+    (zoom ? `<span class="label zoomed push">${esc(rangeText(zoom.from, zoom.to))}</span><button data-zoom="in">Zoom In</button><button data-zoom="out">Zoom Out</button><button data-zoom="reset">Reset Zoom</button>`
+      : `<button data-zoom="in" class="push">Zoom In</button>`),
   events: () => [['all', 'All'], ['power', 'Power'], ['connection', 'Connection'], ['app', 'App']].map(([k, l]) => `<button data-filter="${k}" aria-pressed="${k === eventFilter}">${l}</button>`).join(''),
   battery: () => `<span class="label">Health, age and load measurements</span>`,
   settings: () => [['grp-shutdown', 'Shutdown'], ['grp-notifications', 'Notifications'], ['grp-connection', 'UPS & Connection'], ['grp-battery', 'Battery'], ['grp-data', 'Data']]
-      .concat(desktop ? [['grp-desktop', 'Desktop App']] : []).map(([k, l]) => `<button data-sect="${k}" aria-pressed="${k === settingsSection}">${l}</button>`).join(''),
+      .concat(desktop ? [['grp-desktop', 'Desktop App']] : []).map(([k, l]) => `<button data-sect="${k}"${k === settingsSection ? ' aria-current="location"' : ''}>${l}</button>`).join(''),
   details: () => `<span class="label">Values, status bits and raw replies</span>`
 };
-function renderSubnav() { $('subnav').innerHTML = SUBNAV[page](); }
-function showPage(name) {
+const SUBNAV_LABEL = { history: 'Time range and zoom', events: 'Show events', settings: 'Settings sections' };
+function renderSubnav() {
+  const sn = $('subnav'), f = sn.contains(document.activeElement) ? document.activeElement : null;
+  // Re-drawing the row would drop keyboard focus; put it back on the same button (or the nearest sensible one).
+  const key = f && ['min', 'zoom', 'filter', 'sect'].filter(k => f.dataset[k]).map(k => `[data-${k}="${f.dataset[k]}"]`).join('');
+  if (SUBNAV_LABEL[page]) { sn.setAttribute('role', 'group'); sn.setAttribute('aria-label', SUBNAV_LABEL[page]); }
+  else { sn.removeAttribute('role'); sn.removeAttribute('aria-label'); }
+  sn.innerHTML = SUBNAV[page]();
+  if (key) { const again = sn.querySelector(key) || sn.querySelector('[data-zoom="in"]') || sn.querySelector('button'); if (again) again.focus(); }
+}
+function showPage(name, focusContent) {
   page = name;
-  document.querySelectorAll('#mainnav button').forEach(b => b.setAttribute('aria-selected', b.dataset.page === name));
+  document.querySelectorAll('#mainnav [role=tab]').forEach(b => { const on = b.dataset.page === name; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + name));
+  document.title = (name === 'dashboard' ? '' : $('tab-' + name).textContent + ' – ') + 'Crown UPS Monitor';
   renderSubnav();
   window.scrollTo(0, 0);
+  // A button that opened another page is now hidden: move focus to the new page's first heading.
+  if (focusContent) focusHeading(document.querySelector('#page-' + name + ' h2'));
   if (name === 'history') refreshHistory(true);
   if (name === 'settings' && !settingsLoaded) loadSettings();
   if (name === 'details') renderDetails(true);
   if (name === 'battery') refreshBattery();
 }
 $('mainnav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showPage(b.dataset.page); });
-document.querySelectorAll('[data-goto]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); showPage(el.dataset.goto); }));
+// Tabs pattern (WAI-ARIA Authoring Practices): Tab reaches the current page tab, arrow keys / Home / End move between pages.
+$('mainnav').addEventListener('keydown', e => {
+  const tabs = [...document.querySelectorAll('#mainnav [role=tab]')], i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const j = { ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i - 1 + tabs.length) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+  if (j === undefined) return;
+  e.preventDefault();
+  tabs[j].focus();
+  showPage(tabs[j].dataset.page);
+});
+document.addEventListener('click', e => { const el = e.target.closest('[data-goto]'); if (el) { e.preventDefault(); showPage(el.dataset.goto, true); } });
 $('subnav').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.min) { rangeMin = +b.dataset.min; zoom = null; renderSubnav(); refreshHistory(true); }
+  if (b.dataset.zoom === 'in') zoomIn();
   if (b.dataset.zoom === 'out') zoomOut();
   if (b.dataset.zoom === 'reset') setZoom(null);
   if (b.dataset.filter) { eventFilter = b.dataset.filter; renderSubnav(); renderEvents(); }
-  if (b.dataset.sect) { settingsSection = b.dataset.sect; renderSubnav(); const el = $(b.dataset.sect); window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 118, behavior: 'smooth' }); }
+  if (b.dataset.sect) {
+    settingsSection = b.dataset.sect; renderSubnav();
+    const el = $(b.dataset.sect);
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 118, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    // Keyboard users continue from that section instead of the top of the page.
+    focusHeading(el.querySelector('h2'));
+  }
 });
 
 /* ---------- status ---------- */
@@ -580,8 +724,20 @@ async function refreshStatus() {
     $('conn').className = 'conn down';
     $('connText').textContent = 'Service not running';
   }
-  renderStatus(); renderTiles(); renderControls();
+  renderStatus(); renderTiles(); renderControls(); announceStatus();
   if (page === 'details') renderDetails();
+}
+
+/** A change of power status (power cut, power back, UPS disconnected…) is read out once by screen readers (WCAG 4.1.3). */
+let spokenStatus = null;
+function announceStatus() {
+  const title = $('stTitle').textContent;
+  if (spokenStatus !== null && title !== spokenStatus) {
+    const r = status && status.reading;
+    const parts = [title, $('stSub').textContent, `${$('sdLabel').textContent}: ${$('sdTitle').textContent}`];
+    announce(parts.filter(Boolean).map(p => p.replace(/[.\s]+$/, '')).join('. ') + '.', !!(r && r.OnBattery));
+  }
+  spokenStatus = title;
 }
 
 function renderStatus() {
@@ -633,7 +789,7 @@ function meter(pct, levels) {
   if (pct == null) return '';
   const p = Math.max(0, Math.min(100, pct));
   const c = p >= levels[1] ? levels[2][2] : p >= levels[0] ? levels[2][1] : levels[2][0];
-  return `<div class="meter"><i style="width:${p}%;background:${c}"></i></div>`;
+  return `<div class="meter" aria-hidden="true"><i style="width:${p}%;background:${c}"></i></div>`;
 }
 const tile = (label, value, unit, sub, extra) => `<div class="cell"><div class="lbl">${label}</div><div class="val">${value}${value !== '–' && unit ? `<span class="unit">${unit}</span>` : ''}</div>${extra || ''}<div class="sub">${esc(sub || '')}</div></div>`;
 
@@ -650,16 +806,18 @@ function renderTiles() {
   $('tilesBattery').innerHTML =
     tile('Battery Charge', fmt(charge, 0), '%', 'Estimated from voltage', meter(charge, [20, 50, ['var(--critical)', 'var(--warning)', 'var(--good)']])) +
     tile('Battery Voltage', fmt(num(r.BatteryVoltage), 1), 'V', r.BatteryVoltageLow ? `Empty ${fmt(r.BatteryVoltageLow, 1)} V · full ${fmt(r.BatteryVoltageHigh, 1)} V` : '') +
-    tile('UPS Temperature', fmt(num(r.Temperature), 0), '°C', 'Inside the UPS') +
-    batteryTile();
+    tile('UPS Temperature', fmt(num(r.Temperature), 0), '°C', 'Inside the UPS');
+  batteryTile();
 }
 
+/** The Battery Health tile is a real button that stays in place (re-drawing it every 2 s would drop keyboard focus). */
 function batteryTile() {
   const b = status && status.battery;
-  if (!b) return tile('Battery Health', '–', '', '');
-  const color = { good: 'var(--good-text)', info: 'var(--ink)', warning: 'var(--warning)', critical: 'var(--critical-text)' }[b.severity] || 'var(--ink)';
-  const sub = (b.healthPercent != null ? `Score ${b.healthPercent}% · ` : '') + `replace by ${new Date(b.replaceBy + 'T00:00').toLocaleDateString([], { year: 'numeric', month: 'short' })}`;
-  return `<div class="cell" style="cursor:pointer" onclick="showPage('battery')"><div class="lbl">Battery Health</div><div class="val" style="color:${color}">${esc(b.label)}</div><div class="sub">${esc(sub)}</div></div>`;
+  const color = !b ? 'var(--ink)' : { good: 'var(--good-text)', info: 'var(--ink)', warning: 'var(--warning)', critical: 'var(--critical-text)' }[b.severity] || 'var(--ink)';
+  const sub = !b ? '' : (b.healthPercent != null ? `Score ${b.healthPercent}% · ` : '') + `replace by ${new Date(b.replaceBy + 'T00:00').toLocaleDateString([], { year: 'numeric', month: 'short' })}`;
+  setText($('bhTileVal'), b ? b.label : '–');
+  $('bhTileVal').style.color = color;
+  setText($('bhTileSub'), sub);
 }
 
 function renderControls() {
@@ -669,8 +827,8 @@ function renderControls() {
   const enabled = !!(status && status.settings && status.settings.ShutdownEnabled);
   if (document.activeElement !== qs) qs.checked = enabled;
   qs.disabled = !status || !CAN_CHANGE;
-  $('quickShutdownText').textContent = enabled ? 'Enabled' : 'Disabled';
-  if (!CAN_CHANGE && $('cmdResult').className === 'result') $('cmdResult').textContent = 'Open the Crown UPS Monitor app to use the controls.';
+  setText($('quickShutdownText'), enabled ? 'Enabled' : 'Disabled');
+  if (!CAN_CHANGE && $('cmdResult').className === 'result') setText($('cmdResult'), 'Open the Crown UPS Monitor app to use the controls.');
 }
 $('quickShutdown').addEventListener('change', async (e) => {
   try { await post('/api/settings', { ShutdownEnabled: e.target.checked }); settingsLoaded = null; }
@@ -720,7 +878,7 @@ async function refreshEvents() {
   renderEvents();
 }
 function renderEvents() {
-  const li = (e) => `<li><span class="ico" style="background:${EVENT_COLOR[e.Kind] || 'var(--ink-3)'}"></span><time>${esc(dateTimeStr(e.Time))}</time><span class="msg"><b>${esc(e.Title)}</b>${e.Message ? ' · ' + esc(e.Message) : ''}</span></li>`;
+  const li = (e) => `<li><span class="ico" aria-hidden="true" style="background:${EVENT_COLOR[e.Kind] || 'var(--ink-3)'}"></span><time datetime="${new Date(e.Time).toISOString()}">${esc(dateTimeStr(e.Time))}</time><span class="msg"><b>${esc(e.Title)}</b>${e.Message ? ' · ' + esc(e.Message) : ''}</span></li>`;
   const empty = '<li><span></span><span></span><span class="msg">No events yet</span></li>';
   $('recentEvents').innerHTML = eventsCache.slice(0, 8).map(li).join('') || empty;
   const filtered = eventsCache.filter(e => eventFilter === 'all' || (EVENT_GROUP[e.Kind] || 'app') === eventFilter);
@@ -762,7 +920,25 @@ function zoomOut() {
   const to = Math.min(now, mid + span / 2);
   setZoom({ from: to - span, to });
 }
+/** Zoom In button: a third of the current range, around the point last clicked on a chart (else the middle, or the latest part when live). */
+let pickT = null;
+function zoomIn() {
+  const [x0, x1] = viewRange();
+  if (x1 - x0 <= MIN * 1.01) return;
+  const span = Math.max(MIN, (x1 - x0) / 3);
+  const c = pickT != null && pickT >= x0 && pickT <= x1 ? pickT : zoom ? (x0 + x1) / 2 : x1 - span / 2;
+  let from = c - span / 2, to = c + span / 2;
+  if (to > x1) { to = x1; from = to - span; }
+  if (from < x0) { from = x0; to = from + span; }
+  setZoom({ from: Math.round(from), to: Math.round(to) });
+}
 function hoverXClear() { for (const k of Object.keys(hoverX)) delete hoverX[k]; }
+// Esc hides the chart tooltips (WCAG 1.4.13: content shown on hover can be dismissed).
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !Object.keys(hoverX).length) return;
+  hoverXClear();
+  CHARTS.forEach(c => { if (c.el) drawHover(c); });
+});
 
 /** Time-axis ticks at round local times: minutes, hours, or midnights for multi-day ranges. */
 function timeTicks(x0, x1, maxTicks) {
@@ -785,7 +961,7 @@ function buildChart(cfg) {
   const el = document.createElement('div');
   el.className = 'chart';
   el.innerHTML = `<div class="chart-head"><span class="chart-title">${cfg.title} <span>(${cfg.unit})</span></span>
-    ${cfg.series.length > 1 ? `<span class="legend">${cfg.series.map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join('')}</span>` : ''}</div>
+    ${cfg.series.length > 1 ? `<span class="legend">${cfg.series.map(s => `<span><i aria-hidden="true" style="background:${s.color}"></i>${s.name}</span>`).join('')}</span>` : ''}</div>
     <svg role="img" aria-label="${cfg.title} over time"></svg><div class="tip"></div>`;
   $('charts').appendChild(el);
   cfg.el = el;
@@ -799,6 +975,9 @@ function buildChart(cfg) {
   svg.addEventListener('pointerleave', () => { if (!drag) { delete hoverX[cfg.id]; drawHover(cfg); } });
   // Drag across a chart to zoom all charts into that time range.
   svg.addEventListener('pointerdown', (e) => {
+    // Clear any text that is still highlighted (dragging used to select the axis labels).
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) sel.removeAllRanges();
     if (e.button !== 0 || !cfg.geo) return;
     drag = { id: cfg.id, x0: px(e), x: px(e) };
     svg.setPointerCapture(e.pointerId);
@@ -808,8 +987,8 @@ function buildChart(cfg) {
     if (!drag || drag.id !== cfg.id) return;
     const d = drag; drag = null;
     const g = cfg.geo;
+    const tAt = (p) => g.x0 + (Math.min(Math.max(p, g.L), g.L + g.iw) - g.L) / g.iw * (g.x1 - g.x0);
     if (g && Math.abs(d.x - d.x0) > 6) {
-      const tAt = (p) => g.x0 + (Math.min(Math.max(p, g.L), g.L + g.iw) - g.L) / g.iw * (g.x1 - g.x0);
       let a = tAt(Math.min(d.x, d.x0)), b = tAt(Math.max(d.x, d.x0));
       if (b - a < MIN) { const mid = (a + b) / 2; a = mid - MIN / 2; b = mid + MIN / 2; }
       setZoom({ from: Math.round(a), to: Math.round(b) });
@@ -819,6 +998,7 @@ function buildChart(cfg) {
       const now = Date.now();
       if (zoom && now - lastClick < 400) { lastClick = 0; setZoom(null); return; }
       lastClick = now;
+      if (g) pickT = tAt(d.x);   // Zoom In centres on this point
       drawHover(cfg);
     }
   });
@@ -832,8 +1012,21 @@ function drawChart(cfg) {
   if (!svg.clientWidth) return;
   const W = svg.clientWidth, H = 200, L = 40, R = 52, T = 10, B = 22, iw = W - L - R, ih = H - T - B;
   const h = history;
-  if (!h || !h.time.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">${zoom ? 'No readings in this range' : 'Collecting data…'}</text>`; cfg.geo = null; return; }
+  if (!h || !h.time.length) {
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">${zoom ? 'No readings in this range' : 'Collecting data…'}</text>`; cfg.geo = null;
+    svg.setAttribute('aria-label', `${cfg.title}: ${zoom ? 'no readings in this range' : 'collecting data'}`);
+    return;
+  }
   const [x0, x1] = viewRange();
+  // Text summary of the chart for screen readers (WCAG 1.1.1): latest, lowest and highest value of each line.
+  svg.setAttribute('aria-label', `${cfg.title}, ${rangeText(x0, x1)}. ` + cfg.series.map(ser => {
+    let lo = Infinity, hi = -Infinity, last = null;
+    for (let i = 0; i < h.time.length; i++) {
+      const v = h.time[i] < x0 || h.time[i] > x1 ? null : seriesVal(cfg, h[ser.key], i);
+      if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); last = v; }
+    }
+    return last == null ? `${ser.name}: no readings` : `${ser.name}: latest ${fmt(last, cfg.dec)} ${cfg.unit}, lowest ${fmt(lo, cfg.dec)}, highest ${fmt(hi, cfg.dec)}`;
+  }).join('. ') + '.');
   // When each point averages several readings, also show the lowest-to-highest range so short dips stay visible.
   const bands = (h.bucketSeconds || 2) > (h.pollSeconds || 2) * 1.5;
   const vals = [];
@@ -986,8 +1179,22 @@ async function loadSettings() {
 }
 function fillSettings(s) {
   for (const k of SETTING_KEYS) { const el = $(k); if (!el) continue; if (el.type === 'checkbox') el.checked = !!s[k]; else el.value = s[k] ?? ''; }
+  const now = new Date();   // the battery can't have been installed in the future
+  $('BatteryInstalledDate').max = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   updateConnFields();
+  syncToggleText();
+  settingsDirty = false;
 }
+/** The word next to each switch says what it is set to now (it used to say "Enabled" even when off). */
+function syncToggleText() {
+  document.querySelectorAll('.r .state').forEach(sp => { const i = sp.parentElement.querySelector('.toggle input'); if (i) sp.textContent = i.checked ? 'Enabled' : 'Disabled'; });
+}
+document.addEventListener('change', e => { if (e.target.closest('.toggle')) syncToggleText(); });
+// Show that there are changes still to save (they only take effect after Save Settings).
+let settingsDirty = false;
+const markDirty = () => { if (settingsDirty) return; settingsDirty = true; const out = $('saveResult'); out.className = 'msg'; out.textContent = 'Unsaved changes'; };
+$('settingsForm').addEventListener('input', markDirty);
+$('settingsForm').addEventListener('change', markDirty);
 function updateConnFields() { const serial = $('Connection').value === 'serial'; $('serialField').style.display = serial ? '' : 'none'; $('usbField').style.display = serial ? 'none' : ''; }
 $('Connection').addEventListener('change', updateConnFields);
 $('resetBtn').addEventListener('click', () => { if (settingsLoaded) fillSettings(settingsLoaded); $('saveResult').textContent = ''; });
@@ -1030,7 +1237,7 @@ async function refreshBattery() {
   $('bhVerdict').style.color = kind === 'good' ? 'var(--good-text)' : kind === 'warning' ? 'var(--warning)' : kind === 'critical' ? 'var(--critical-text)' : 'var(--ink)';
   $('bhVerdictSub').textContent = b.Measurements.length ? `${b.Measurements.length} measurement${b.Measurements.length > 1 ? 's' : ''} for this battery` : 'No measurements yet';
   $('bhScore').textContent = b.HealthPercent != null ? b.HealthPercent + '%' : '–';
-  $('bhReasons').textContent = b.Reasons.join(' ');
+  setText($('bhReasons'), b.Reasons.join(' '));
   $('bhInstalled').textContent = `Installed ${dateStr(new Date(b.InstalledDate + 'T00:00').getTime())} · expected life ${b.ExpectedLifeYears} years`;
   $('bhAge').textContent = `${humanAge(b.AgeDays)} (${Math.round(b.LifeUsedPercent)}% of expected life)`;
   const used = b.LifeUsedPercent;
@@ -1045,13 +1252,21 @@ async function refreshBattery() {
   // Why then, plus the conditions it always waits for.
   $('bhNextWhy').textContent = b.AutoTestDays <= 0 ? 'Turned off in Settings'
     : (b.NextAutoTestReason ? b.NextAutoTestReason.charAt(0).toUpperCase() + b.NextAutoTestReason.slice(1) + '. ' : '') + `Runs on mains with a full battery, ${b.AutoTestHours || '10:00–20:00'}.`;
+  // "Not compared" reasons are numbered notes under the table, readable without hovering (they used to be hover-only tooltips).
+  const notes = [];
+  const noteNo = (text) => { let i = notes.indexOf(text); if (i < 0) { notes.push(text); i = notes.length - 1; } return i + 1; };
   $('bhTable').innerHTML = '<thead><tr><th>Date</th><th>Type</th><th class="num">Load</th><th class="num">Charging voltage</th><th class="num">Lowest on battery</th><th class="num">Drop</th><th class="num">Health</th></tr></thead><tbody>' +
     (b.Measurements.map(m => `<tr><td>${esc(dateTimeStr(m.Time))}</td><td style="color:var(--ink)">${m.Source === 'test' ? 'Battery test' : 'Power cut'}</td><td class="num">${fmt(m.LoadPercent, 0)} %</td>` +
       `<td class="num">${fmt(m.RestVoltage, 1)} V</td><td class="num">${fmt(m.LoadedVoltage, 1)} V</td><td class="num">${fmt(m.Drop, 2)} V</td>` +
       (m.Failed ? `<td class="num" style="color:var(--critical-text)">Failed</td></tr>`
-        : m.Comparable === false ? `<td class="num" style="color:var(--ink-3)" title="${esc(m.NotComparedReason ? m.NotComparedReason.charAt(0).toUpperCase() + m.NotComparedReason.slice(1) + '.' : 'Not compared with other measurements.')}">Not compared</td></tr>`
+        : m.Comparable === false ? (() => {
+            const why = m.NotComparedReason ? m.NotComparedReason.charAt(0).toUpperCase() + m.NotComparedReason.slice(1) + '.' : 'Not compared with other measurements.';
+            return `<td class="num" style="color:var(--ink-2)" title="${esc(why)}">Not compared <sup>${noteNo(why)}</sup></td></tr>`;
+          })()
         : `<td class="num" style="color:var(--ink)">${m.HealthPercent != null ? m.HealthPercent + ' %' : '–'}</td></tr>`)).join('')
      || '<tr><td colspan="7">No measurements yet. Run a battery test to take the first one.</td></tr>') + '</tbody>';
+  $('bhNotes').innerHTML = notes.map(t => `<li>${esc(t)}</li>`).join('');
+  $('bhNotes').hidden = !notes.length;
   drawBatteryChart();
   const ro = !CAN_CHANGE || !(status && status.connected);
   $('bhTest').disabled = ro; $('bhReplaced').disabled = !CAN_CHANGE;
@@ -1099,7 +1314,7 @@ if (desktop) {
   $('adminHint').hidden = false;
   window.chrome.webview.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'prefs') $('StartWithWindows').checked = !!m.startWithWindows;
+    if (m.type === 'prefs') { $('StartWithWindows').checked = !!m.startWithWindows; syncToggleText(); }
     if (m.type === 'showTab') showPage(m.tab);
     if (m.type === 'controlResult') onControlResult(m);
   });
@@ -1113,6 +1328,7 @@ CHARTS.forEach(buildChart);
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (page === 'history') CHARTS.forEach(drawChart); }, 150); });
 renderSubnav();
 { const h = location.hash.slice(1); if (h && $('page-' + h)) showPage(h); }
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== page && $('page-' + h)) showPage(h); });
 refreshStatus(); refreshEvents();
 setInterval(refreshStatus, 2000);
 setInterval(refreshHistory, 5000);

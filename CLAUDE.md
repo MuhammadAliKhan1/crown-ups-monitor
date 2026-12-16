@@ -4,7 +4,7 @@ Read this first. It holds everything a new session needs to keep working on this
 decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
 
 Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
-State at handoff (2026-12-16): **v1.2.5 released** (power cuts that end while Windows is off are closed off; time on battery saved throughout; rest data kept across a service restart). 1.2.4: Automatic Test Hours setting. 1.2.3: auto test waits for 10 min of charging readings; a baseline taken right after start-up is set aside. 1.2.2: Battery page fixes (real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
+State at handoff (2026-12-17): **v1.2.6 released** (dashboard accessibility to WCAG 2.2 AA: keyboard, contrast, screen readers, Zoom In button, narrow windows, contrast themes; no highlight when dragging to zoom). 1.2.5: power cuts that end while Windows is off are closed off; time on battery saved throughout; rest data kept across a service restart. 1.2.4: Automatic Test Hours setting. 1.2.3: auto test waits for 10 min of charging readings; a baseline taken right after start-up is set aside. 1.2.2: Battery page fixes (real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
 v1.1.3 was tested end-to-end including a real power cut (2026-12-07). In 1.2.0 the approved-change path was tested on the owner's PC with a dev build.
 
 ## What it is
@@ -22,6 +22,10 @@ that anyone with a Crown / Megatec UPS can use. **Windows only** for now.
 - **UI style = AMD Adrenalin software:** dark charcoal, full width (no side margins), red accent `#e0182d`, a top bar with a red logo
   block, main tabs plus a second tab row, flat panels split by 2px dividers, centered label/value tiles, rows with the control on the right,
   red toggles and buttons. Charts keep the blue/orange data palette (red means critical status).
+- **Accessibility = WCAG 2.2 AA** (checked 2026-12-17). Keep: `--ink-3` ≥ 4.5:1 and `--control-edge` ≥ 3:1 on panels; no
+  information only on hover (use the `.help` disclosure buttons or visible notes); a button alternative for every drag (Zoom In);
+  the tabs pattern with arrow keys; don't re-render focusable controls on the 2 s refresh (use `setText`, keep focus); setting
+  rows get their name/description from the row title automatically; `announce()` for status changes; the `forced-colors` block.
 - **Safety first:** never add a code path that switches the UPS output off (`S<n>`, `S<n>R<m>`), never expose `TL` (deep test).
   Shutdown must keep working when the tray app is closed or nobody is signed in.
 - Owner's chosen setting on their PC: shut down after **15 s** on battery (set 2026-12-16; was 30 s), 10 s warning. Advised against 10 s (short flickers would shut the PC down).
@@ -227,7 +231,7 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes = "What's new in X.Y.Z" (that version's
    `CHANGELOG.md` section) followed by `.github/release-notes.md` (install / upgrade / uninstall / verify; `{{VERSION}}` is replaced).
    Releases before 1.2.2 were published without the changelog section (editing them needs a GitHub token or the web page).
-Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3, v1.2.4, v1.2.5.
+Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3, v1.2.4, v1.2.5, v1.2.6.
 
 ## Traps already hit (Windows PowerShell 5.1)
 
