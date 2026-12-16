@@ -355,6 +355,87 @@ namespace CrownUps.Tests
             Assert.DoesNotContain(_events.Since(0, 100), e => e.Title == "Battery baseline set aside");
         }
 
+        /// <summary>History rows every 10 s (like the CSV) from <paramref name="minutesAgo"/> to <paramref name="endSecondsAgo"/>.</summary>
+        private List<Tuple<long, string, double>> SavedRows(double minutesAgo, double endSecondsAgo = 5, Func<double, string> status = null)
+        {
+            var rows = new List<Tuple<long, string, double>>();
+            for (double s = minutesAgo * 60; s >= endSecondsAgo; s -= 10)
+                rows.Add(Tuple.Create(Ms(_now.AddSeconds(-s)), status?.Invoke(s) ?? "OL", 27.3));
+            return rows;
+        }
+
+        [Fact]
+        public void ARestartKeepsTheChargingReadingsSavedJustBefore()
+        {
+            _health.SeedRestSamples(SavedRows(12));
+            Assert.True(_health.RestDataReady);        // e.g. after an update: no new 10-minute wait
+            BatteryTest(25.6);
+            var m = Saved().Single();
+            Assert.True(m.Comparable);
+            Assert.Equal(27.3, m.RestVoltage);
+        }
+
+        [Fact]
+        public void SavedReadingsDontCountAcrossAGapOrABatteryTest()
+        {
+            _health.SeedRestSamples(SavedRows(12, endSecondsAgo: 120));   // the PC was off for two minutes
+            OnMainsFor(0.1);
+            Assert.False(_health.RestDataReady);
+
+            _health = NewHealth();
+            _health.SeedRestSamples(SavedRows(12, status: s => s > 170 && s < 200 ? "OB CAL" : "OL"));   // a test 3 minutes ago
+            Assert.False(_health.RestDataReady);
+
+            _health = NewHealth();
+            _health.SeedRestSamples(SavedRows(12, status: s => "OL AVR"));
+            Assert.True(_health.RestDataReady);
+        }
+
+        [Fact]
+        public void RepairClosesAPowerCutThatEndedWhileWindowsWasOff()
+        {
+            // 1.2.4: the app shut Windows down during the power cut and never saw the power come back.
+            _events.Add("power_restored", "good", "Power restored", "an older one");
+            var cut = _events.Add("power_cut", "warning", "Power cut: running on UPS battery", "");
+            _events.Add("shutdown", "critical", "Shutting down Windows: on battery for 30 seconds", "");
+            var start = _events.Add("service", "info", "Crown UPS Monitor service started", "");
+            WriteState(new BatteryState { StatsSince = 1, Repaired122 = true, Repaired123 = true, OutageCount = 1, LastBatteryUseEnd = cut.Time });
+
+            _health.RepairOldData(_events.Since(0, 100));
+            var st = Json.Deserialize<BatteryState>(File.ReadAllText(BatteryFile));
+            Assert.Equal(start.Time, st.LastOutageEnd);
+            Assert.Equal(start.Time, st.LastBatteryUseEnd);
+            Assert.Equal(1, st.OutageCount);
+            Assert.Contains(_events.Since(0, 100), e => e.Title == "Power restored while Windows was off");
+            _health.AutoTestDueUtc(_settings, out string reason);
+            Assert.StartsWith("24 hours after the last power cut", reason);
+
+            _health.RepairOldData(_events.Since(0, 100));   // only once
+            Assert.Equal(1, _events.Since(0, 100).Count(e => e.Title == "Power restored while Windows was off"));
+        }
+
+        [Fact]
+        public void RepairLeavesAPowerCutWithoutALaterStartToTheFirstReading()
+        {
+            var cut = _events.Add("power_cut", "warning", "Power cut: running on UPS battery", "");
+            WriteState(new BatteryState { StatsSince = 1, OutageCount = 1 });
+            _health.RepairOldData(_events.Since(0, 100));
+            Assert.Equal(cut.Time, Ms(_health.UnfinishedOutageSince.Value));
+            Assert.DoesNotContain(_events.Since(0, 100), e => e.Kind == "power_restored");
+        }
+
+        [Fact]
+        public void RepairIgnoresPowerCutsThatEnded()
+        {
+            _events.Add("power_cut", "warning", "Power cut: running on UPS battery", "");
+            _events.Add("power_restored", "good", "Power restored", "");
+            _events.Add("service", "info", "Crown UPS Monitor service started", "");
+            WriteState(new BatteryState { StatsSince = 1 });
+            _health.RepairOldData(_events.Since(0, 100));
+            Assert.Null(_health.UnfinishedOutageSince);
+            Assert.Equal(1, _events.Since(0, 100).Count(e => e.Kind == "power_restored"));
+        }
+
         [Fact]
         public void NextAutomaticTestExplainsWhatItWaitsFor()
         {

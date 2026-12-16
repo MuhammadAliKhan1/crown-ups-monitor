@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-16
+
+### Added
+- **"Power restored while Windows was off"** in Events: when the app has shut Windows down during a power cut and the power is
+  back by the time the PC starts again, the power cut is now closed off. A power cut that is still going on after a restart
+  counts as the same one, not a new one.
+
+### Fixed
+- After a power cut that ended while Windows was off, the automatic battery test no longer runs before the battery has had
+  24 hours to recharge. The last such power cut is closed off once, on first start (noted in Events).
+- **Time on battery** lost the seconds after the first few when Windows shut down during a power cut. It is now saved
+  throughout. (Time the UPS runs on after Windows is off can't be measured.)
+- After the service restarts, for example when you install an update, a battery test or power cut within the next
+  10 minutes is no longer marked **Not compared**: the charging-voltage readings saved just before the restart are used.
+
 ## [1.2.4] - 2026-12-16
 
 ### Added
@@ -106,7 +121,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - First public release: a Windows service that shuts Windows down during a power cut, a tray app with a live dashboard, battery
   health, history, events, and an installer.
 
-[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.4...HEAD
+[Unreleased]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.5...HEAD
+[1.2.5]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/MuhammadAliKhan1/crown-ups-monitor/compare/v1.2.1...v1.2.2

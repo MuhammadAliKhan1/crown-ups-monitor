@@ -67,6 +67,7 @@ namespace CrownUps.Service
             var battery = new BatteryHealth(paths.BatteryFile, events);
             battery.RepairOldData(events.Since(0, 1000));
             battery.EnsureTestSchedule(settings.Current);
+            battery.SeedRestSamples(history.RecentBatteryReadings(15));
 
             _engine = new Engine(settings, events, history, battery, _options.DryRun);
             _engine.Start();

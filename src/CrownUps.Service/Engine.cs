@@ -70,6 +70,7 @@ namespace CrownUps.Service
         private DateTime? _lastTestBitUtc;      // when the test bit was last seen
         private double _mainsInputVoltage;      // input voltage on the last normal reading on mains
         private bool _resumedDuringOutage;
+        private bool _firstReadingSeen;         // the first reading settles a power cut that was going on when the service stopped
 
         // Shutdown state
         private bool _shutdownIssued;
@@ -357,15 +358,27 @@ namespace CrownUps.Service
                 onBattery = _onBatterySinceUtc != null;
             }
 
+            // A power cut was going on when the service stopped (usually: this app shut Windows down during it).
+            DateTime? earlierCut = null;
+            if (r != null && !_firstReadingSeen)
+            {
+                _firstReadingSeen = true;
+                earlierCut = _battery.UnfinishedOutageSince;
+                if (earlierCut != null && !onBattery)
+                    _events.Add("power_restored", "good", "Power restored while Windows was off", BatteryHealth.RestoredWhileOffText(earlierCut.Value, now));
+            }
+
             if (onBattery)
             {
                 if (_onBatterySinceUtc == null)
                 {
                     lock (_state) { _onBatterySinceUtc = now; _countdownFromUtc = now; }
-                    _events.Add("power_cut", "warning", "Power cut: running on UPS battery",
-                        s.ShutdownEnabled && s.ShutdownAfterSeconds > 0 && !_dryRun
+                    string still = earlierCut != null
+                        ? $"The power cut that started at {earlierCut.Value.ToLocalTime():HH:mm} is still going on. " : "";
+                    _events.Add("power_cut", "warning", "Power cut: running on UPS battery", still +
+                        (s.ShutdownEnabled && s.ShutdownAfterSeconds > 0 && !_dryRun
                             ? $"Windows will shut down in {s.ShutdownAfterSeconds} seconds unless power returns."
-                            : _dryRun ? "Test mode: Windows will not be shut down." : "Automatic shutdown by timer is off.");
+                            : _dryRun ? "Test mode: Windows will not be shut down." : "Automatic shutdown by timer is off."));
                 }
                 else if (_resumedDuringOutage && r != null)
                 {

@@ -12,7 +12,9 @@ namespace CrownUps.Tests
     /// <summary>An engine wired to a pretend UPS, a pretend shutdown.exe and a clock the test controls.</summary>
     internal sealed class EngineHarness : IDisposable
     {
-        private readonly TempDir _dir = new TempDir();
+        private readonly TempDir _dir;
+        private readonly bool _ownsDir;
+        private readonly Dictionary<string, object> _settingsValues;
         public FakeUps Ups { get; } = new FakeUps();
         public DateTime Now { get; set; } = new DateTime(2026, 12, 10, 3, 0, 0, DateTimeKind.Utc);
         /// <summary>Every shutdown.exe call, with its arguments.</summary>
@@ -23,8 +25,13 @@ namespace CrownUps.Tests
         public EventStore Events { get; }
         public Engine Engine { get; }
 
-        public EngineHarness(Dictionary<string, object> settings = null)
+        public EngineHarness(Dictionary<string, object> settings = null) : this(settings, null) { }
+
+        private EngineHarness(Dictionary<string, object> settings, TempDir dir)
         {
+            _dir = dir ?? new TempDir();
+            _ownsDir = dir == null;
+            _settingsValues = settings;
             Settings = new SettingsStore(Path.Combine(_dir.Path, "settings.json"));
             var values = new Dictionary<string, object> { ["BatteryAutoTestDays"] = 0, ["ShutdownAfterSeconds"] = 30, ["ShutdownWarningSeconds"] = 10 };
             if (settings != null) foreach (var kv in settings) values[kv.Key] = kv.Value;
@@ -60,7 +67,91 @@ namespace CrownUps.Tests
         public int Count(string kind) => AllEvents.Count(e => e.Kind == kind);
         public int CallsStartingWith(string prefix) => Calls.Count(c => c.StartsWith(prefix, StringComparison.Ordinal));
 
-        public void Dispose() => _dir.Dispose();
+        /// <summary>The service starting again over the same data, for example after Windows was shut down and started again.</summary>
+        public EngineHarness Restart(DateTime nowUtc) => new EngineHarness(_settingsValues, _dir) { Now = nowUtc };
+
+        public BatteryState SavedBattery() => CrownUps.Core.Util.Json.Deserialize<BatteryState>(File.ReadAllText(Path.Combine(_dir.Path, "battery.json")));
+
+        public void Dispose() { if (_ownsDir) _dir.Dispose(); }
+    }
+
+    public class PowerCutAcrossShutdownTests
+    {
+        // Real case, 2026-12-16: the app shut Windows down 30 s into a power cut; the UPS later ran flat, and the power was
+        // back when the PC was started again 40 minutes later. 1.2.4 never recorded the end of that power cut.
+        private static readonly Dictionary<string, object> Settings = new Dictionary<string, object> { ["ShutdownAfterSeconds"] = 15, ["BatteryAutoTestDays"] = 30 };
+
+        [Fact]
+        public void PowerThatCameBackWhileWindowsWasOffIsRecorded()
+        {
+            using (var h = new EngineHarness(Settings))
+            {
+                h.StartPowerCut();
+                h.Advance(30);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+                var saved = h.SavedBattery();
+                Assert.InRange(saved.OnBatterySeconds, 28, 34);   // saved during the cut, not lost when Windows shuts down
+                Assert.True(saved.OutageSince > 0);
+
+                using (var after = h.Restart(h.Now.AddMinutes(40)))   // Windows off; the UPS is back on mains when the PC starts
+                {
+                    after.Tick();
+                    var restored = after.AllEvents.Last(e => e.Kind == "power_restored");
+                    Assert.Equal("Power restored while Windows was off", restored.Title);
+                    var battery = after.SavedBattery();
+                    Assert.Equal(0, battery.OutageSince);
+                    Assert.Equal(1, battery.OutageCount);
+                    Assert.Equal(after.Now, DateTimeOffset.FromUnixTimeMilliseconds(battery.LastOutageEnd).UtcDateTime, TimeSpan.FromSeconds(1));
+
+                    // The automatic test waits for the battery to recharge: 24 hours after the power came back.
+                    var due = after.Engine.Battery.AutoTestDueUtc(after.Settings.Current, out string reason);
+                    Assert.Equal(after.Now.AddHours(24), due, TimeSpan.FromSeconds(1));
+                    Assert.StartsWith("24 hours after the last power cut", reason);
+
+                    after.Advance(60);   // only once
+                    Assert.Equal(1, after.AllEvents.Count(e => e.Title == "Power restored while Windows was off"));
+                }
+            }
+        }
+
+        [Fact]
+        public void StillOnBatteryAfterARestartIsTheSamePowerCut()
+        {
+            using (var h = new EngineHarness(Settings))
+            {
+                h.StartPowerCut();
+                h.Advance(30);
+                using (var after = h.Restart(h.Now.AddMinutes(2)))   // started again during the same power cut
+                {
+                    after.Ups.Status = FakeUps.OnBattery;
+                    after.Tick();
+                    Assert.Contains(after.AllEvents, e => e.Kind == "power_cut" && e.Message.Contains("is still going on"));
+                    after.Advance(20);
+                    Assert.Equal(1, after.CallsStartingWith("/s "));   // protected again
+                    Assert.Equal(1, after.SavedBattery().OutageCount);  // not counted twice
+                    Assert.DoesNotContain(after.AllEvents, e => e.Kind == "power_restored");
+
+                    after.Ups.Status = FakeUps.Mains;
+                    after.Advance(4);
+                    Assert.Equal(0, after.SavedBattery().OutageSince);
+                    Assert.Contains(after.AllEvents, e => e.Title == "Power restored");
+                }
+            }
+        }
+
+        [Fact]
+        public void AStartWithoutAnEarlierPowerCutLogsNothingExtra()
+        {
+            using (var h = new EngineHarness(Settings))
+            {
+                h.Advance(10);
+                using (var after = h.Restart(h.Now.AddMinutes(5)))
+                {
+                    after.Tick();
+                    Assert.DoesNotContain(after.AllEvents, e => e.Kind == "power_restored");
+                }
+            }
+        }
     }
 
     public class ShutdownTests

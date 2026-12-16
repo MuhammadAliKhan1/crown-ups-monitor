@@ -4,7 +4,7 @@ Read this first. It holds everything a new session needs to keep working on this
 decisions already made (don't re-litigate them), how to build / test / release, and the traps we already hit.
 
 Repo: https://github.com/MuhammadAliKhan1/crown-ups-monitor (public, MIT). Owner: GitHub user `MuhammadAliKhan1`.
-State at handoff (2026-12-16): **v1.2.4 released** (Automatic Test Hours setting). 1.2.3: auto test waits for 10 min of charging readings; a baseline taken right after start-up is set aside. 1.2.2: Battery page fixes (real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
+State at handoff (2026-12-16): **v1.2.5 released** (power cuts that end while Windows is off are closed off; time on battery saved throughout; rest data kept across a service restart). 1.2.4: Automatic Test Hours setting. 1.2.3: auto test waits for 10 min of charging readings; a baseline taken right after start-up is set aside. 1.2.2: Battery page fixes (real last-test time, false 1.2.0 power cuts removed, next-test reason); v1.2.0 added (admin approval for every change, battery health method 3, chart zoom). 1.2.1 fixes USB drops during tests (no fast polling), the end-of-test false power cut, and battery method 4.
 v1.1.3 was tested end-to-end including a real power cut (2026-12-07). In 1.2.0 the approved-change path was tested on the owner's PC with a dev build.
 
 ## What it is
@@ -24,7 +24,7 @@ that anyone with a Crown / Megatec UPS can use. **Windows only** for now.
   red toggles and buttons. Charts keep the blue/orange data palette (red means critical status).
 - **Safety first:** never add a code path that switches the UPS output off (`S<n>`, `S<n>R<m>`), never expose `TL` (deep test).
   Shutdown must keep working when the tray app is closed or nobody is signed in.
-- Owner's chosen setting on their PC: shut down after **30 s** on battery, 10 s warning.
+- Owner's chosen setting on their PC: shut down after **15 s** on battery (set 2026-12-16; was 30 s), 10 s warning. Advised against 10 s (short flickers would shut the PC down).
 - **No automatic alarm mute** during power cuts (owner decided 2026-12-11). The beep stays a backup warning; the manual Mute / Unmute button remains.
 - **No timed (30 s) battery test**: not possible over this USB chip (see Battery health). Don't propose it again.
 - Commits use the GitHub no-reply email `41667480+MuhammadAliKhan1@users.noreply.github.com` (set in repo-local git config). Never use a personal email.
@@ -51,7 +51,10 @@ that anyone with a Crown / Megatec UPS can use. **Windows only** for now.
 - Battery: 24 V (2×12 V). Float voltage on mains 27.2–27.5 V. On battery at ~40% load it settles around 24.6–25.6 V.
   Load reads ~18% on mains and ~40% on battery (inverter losses).
 - Mains here: ~240 V / 50 Hz.
-- Real power cut (2026-12-07): the app shut Windows down at 60 s, the setting at the time (the owner has since set 30 s).
+- Real power cut (2026-12-07): the app shut Windows down at 60 s, the setting at the time.
+- Real power cut (2026-12-16 22:03, ~40 min): shut down at 30 s, Windows off at 22:04:27. Load 32% → ~56% on battery, 27.4 → 23.9 V.
+  The UPS kept its outlets on after Windows was off and ran its battery flat (it never switches itself off; we don't send `S`).
+  1.2.4 never recorded that cut's end (fixed in 1.2.5).
 
 ## Architecture
 
@@ -162,7 +165,15 @@ the timer keeps running.
   1.2.0 recorded at the end of a test (power_cut ≤ 30 s after a "test started" event and restored ≤ 30 s later) from `OutageCount`,
   `OnBatterySeconds` and `LastOutageEnd`, with a "Battery statistics corrected" event. Second repair (flag `Repaired123`): method-4
   measurements saved ≤ 10.5 min after a "service started" event (and with unknown `RestDataMinutes`) become not comparable, with a
-  "Battery baseline set aside" event; this hit the owner's 2026-12-12 14:43 baseline (27.6 → 24.8 V at 42%).
+  "Battery baseline set aside" event; this hit the owner's 2026-12-12 14:43 baseline (27.6 → 24.8 V at 42%). Third repair (flag
+  `Repaired125`): if the last power event is a `power_cut` after `LastOutageEnd` and a "service started" event follows it, the power
+  was back by then → `LastOutageEnd`/`LastBatteryUseEnd` = that start, plus a "Power restored while Windows was off" event; with no
+  later start, `OutageSince` is set and the first reading settles it.
+- Power cuts across a shutdown (1.2.5): `BatteryState.OutageSince` is saved while a cut runs (and `OnBatterySeconds` every poll), so
+  when the app has shut Windows down the cut is closed off at the next start: first reading on mains → `LastOutageEnd` = now and the
+  engine logs "Power restored while Windows was off"; still on battery → same cut (not counted again; the power_cut event says
+  "still going on"). `SeedRestSamples` reuses the last 15 min of saved history rows (OL without CAL/FAULT, gaps ≤ 60 s) at start, so a
+  service restart (update) doesn't restart the 10-minute rest-data wait.
 - Owner's Method-2 readings (2026-12-07, kept for reference): 27.5 → 25.6 V and, an hour later, 27.3 → 24.8 V, both at ~40% load.
 - Auto test every `BatteryAutoTestDays` (30): only on mains, estimated charge 100%, ≥ 24 h after a power cut, ≥ 12 h since the battery was
   last used and ≥ 10 min of charging readings (so the result is always comparable), within the test hours, ≥ 10 min after the last test. `AutoTestDueUtc(s, out reason)` is the
@@ -170,7 +181,7 @@ the timer keeps running.
 - Test hours (1.2.4): `BatteryTestFromHour` / `BatteryTestToHour` (local, end not included, default 10–20, may wrap past midnight,
   equal = any time); `AppSettings.InBatteryTestHours` / `NextBatteryTestTime` / `BatteryTestHoursText()` (a method, so it isn't saved
   in settings.json). Added because the owner's PC is mostly on in the evening (13–16 Dec: never on 10:00–20:00, so no baseline test ran).
-  Owner's chosen hours: not set yet (tell them to pick them in Settings → Battery after installing 1.2.4).
+  Owner's chosen hours: not set yet as of 2026-12-16 (suggested 18:00–23:00 in Settings → Battery).
 - This USB chip has **no timed test**: NUT's krauler driver lists `T<n>` as "not implemented (don't know how to pass the parameter)".
   Only `T` (10 s) and `TL` (until low battery, never used) exist.
 
@@ -216,7 +227,7 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 4. CI publishes the release: installer, `SHA256SUMS.txt`, provenance attestation, and notes = "What's new in X.Y.Z" (that version's
    `CHANGELOG.md` section) followed by `.github/release-notes.md` (install / upgrade / uninstall / verify; `{{VERSION}}` is replaced).
    Releases before 1.2.2 were published without the changelog section (editing them needs a GitHub token or the web page).
-Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3, v1.2.4.
+Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3, v1.2.4, v1.2.5.
 
 ## Traps already hit (Windows PowerShell 5.1)
 
@@ -240,7 +251,7 @@ Released so far: v1.1.2, v1.1.3, v1.2.0, v1.2.1, v1.2.2, v1.2.3, v1.2.4.
 
 - More unit tests: `BatteryHealth` measurements and verdicts, `HistoryStore`, `ApiServer` (path guard, POST refused), `AdminApproval` reply pipe.
 - Runtime-remaining estimate from the voltage slope during an outage (the UPS doesn't report runtime).
-- Optional "turn UPS output off after Windows shuts down" (`S<n>R<m>`): only sensible over RS-232; the USB chip's delay is unknown. Owner was told it's risky; don't add without discussion.
+- Optional "turn UPS output off after Windows shuts down" (`S<n>R<m>`): only sensible over RS-232; the USB chip's delay is unknown. Owner was told it's risky; don't add without discussion. Raised again 2026-12-16 after the UPS ran flat with Windows off; the owner did not ask for it.
 - Test on Windows 10, on other Crown/Megatec models, and the uninstaller; ARM64 build.
 - winget manifest; localization; Dependabot PR review cadence.
 - Scorecard improvements: branch protection on `main`, required reviews (owner works solo).

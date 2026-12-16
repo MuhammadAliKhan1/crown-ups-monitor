@@ -51,6 +51,13 @@ namespace CrownUps.Service
         public bool Repaired122 { get; set; }
         /// <summary>The 1.2.3 repair (measurements taken right after the service started) has run.</summary>
         public bool Repaired123 { get; set; }
+        /// <summary>The 1.2.5 repair (a power cut that ended while Windows was off) has run.</summary>
+        public bool Repaired125 { get; set; }
+        /// <summary>
+        /// When the power cut going on now started (0 = none). Saved, so a power cut that ends while Windows is off (the app shut it
+        /// down) is still closed off when the service starts again.
+        /// </summary>
+        public long OutageSince { get; set; }
     }
 
     /// <summary>
@@ -105,6 +112,7 @@ namespace CrownUps.Service
         private DateTime _lastRestSample = DateTime.MinValue;
         private DateTime _lastObserve = DateTime.MinValue;
         private bool _wasOutage;
+        private bool _carriedOutage;   // a power cut was going on when the service last stopped; settled by the first reading
 
         public BatteryHealth(string path, EventStore events) : this(path, events, () => DateTime.UtcNow) { }
 
@@ -116,6 +124,40 @@ namespace CrownUps.Service
             _utcNow = utcNow;
             _state = Load();
             if (_state.StatsSince == 0) { _state.StatsSince = Now(); Save(); }
+            _carriedOutage = _state.OutageSince > 0;
+        }
+
+        /// <summary>
+        /// When a power cut started that was still going on when the service last stopped (usually because this app shut Windows
+        /// down), until the first reading after the start settles it; otherwise null.
+        /// </summary>
+        public DateTime? UnfinishedOutageSince
+        {
+            get { lock (_lock) return _carriedOutage && _state.OutageSince > 0 ? FromMs(_state.OutageSince) : (DateTime?)null; }
+        }
+
+        /// <summary>
+        /// Picks up the charging-voltage readings saved in the history file just before the service started (rows: unix ms, status,
+        /// battery volts; oldest first), so a restart (for example an update) doesn't start the 10-minute wait again. Only the last
+        /// unbroken run on mains counts; if the restart itself took longer than a minute, the first live reading starts over anyway.
+        /// </summary>
+        public void SeedRestSamples(IEnumerable<Tuple<long, string, double>> rows)
+        {
+            var run = new List<KeyValuePair<DateTime, double>>();
+            foreach (var row in rows)
+            {
+                DateTime t = FromMs(row.Item1);
+                string status = row.Item2 ?? "";
+                bool charging = status.StartsWith("OL", StringComparison.Ordinal) && status.IndexOf("CAL", StringComparison.Ordinal) < 0 &&
+                                status.IndexOf("FAULT", StringComparison.Ordinal) < 0 && row.Item3 >= 3;   // < 3 V: volts per cell, skip
+                if (!charging || (run.Count > 0 && (t - run[run.Count - 1].Key).TotalSeconds > RestGapSeconds)) run.Clear();
+                if (charging) run.Add(new KeyValuePair<DateTime, double>(t, row.Item3));
+            }
+            if (run.Count == 0) return;
+            _restSamples.Clear();
+            foreach (var p in run) _restSamples.Enqueue(p);
+            _restWatchStart = run[0].Key;
+            _lastRestSample = run[run.Count - 1].Key;
         }
 
         private long Now() => new DateTimeOffset(_utcNow()).ToUnixTimeMilliseconds();
@@ -210,17 +252,22 @@ namespace CrownUps.Service
         /// - 1.2.0 counted the end of a battery test as a short power cut (fixed in 1.2.1); remove those from the statistics.
         /// - 1.2.2 could take a measurement right after the service started, with a charging voltage from one or two readings;
         ///   those no longer count for the health score (fixed in 1.2.3).
+        /// - 1.2.4 and earlier never recorded the end of a power cut that ended while Windows was off (fixed in 1.2.5).
         /// </summary>
         public void RepairOldData(IList<UpsEvent> events)
         {
             int removed = 0;
             var early = new List<BatteryMeasurement>();
+            string restored = null;
             lock (_lock)
             {
                 if (!_state.Repaired122) { _state.Repaired122 = true; removed = RepairFalsePowerCuts(events); }
                 if (!_state.Repaired123) { _state.Repaired123 = true; early = RepairEarlyMeasurements(events); }
+                if (!_state.Repaired125) { _state.Repaired125 = true; restored = RepairUnfinishedOutage(events); }
                 Save();
             }
+            if (restored != null)
+                _events.Add("power_restored", "good", "Power restored while Windows was off", restored);
             if (removed > 0)
                 _events.Add("battery_health", "info", "Battery statistics corrected",
                     $"Removed {removed} false power cut{(removed > 1 ? "s" : "")} that version 1.2.0 recorded at the end of a battery test.");
@@ -232,6 +279,44 @@ namespace CrownUps.Service
                     $"for {RestDataMinutesNeeded:0} minutes, so its voltage drop was not exact. It is kept but no longer used for the health score. " +
                     "The next automatic test takes a new baseline.");
             }
+        }
+
+        /// <summary>
+        /// The last power cut in the event log has no "power restored" after it, and the statistics never saw it end (1.2.4 and
+        /// earlier: the app shut Windows down and the power came back while it was off). If the service started again after it,
+        /// the power was back by then (a start during the cut logs a new power cut). Otherwise it is still open, and the first
+        /// reading settles it. Returns the text of a "power restored" event to log, or null. Call inside the lock.
+        /// </summary>
+        private string RepairUnfinishedOutage(IList<UpsEvent> events)
+        {
+            if (_state.OutageSince > 0) return null;
+            var list = events.OrderBy(e => e.Id).ToList();
+            int last = list.FindLastIndex(e => e.Kind == "power_cut" || e.Kind == "power_restored");
+            if (last < 0 || list[last].Kind != "power_cut" || list[last].Time <= _state.LastOutageEnd) return null;
+            // The cut started at the first "power cut" event after the last "power restored" (later ones: e.g. woke up during it).
+            int previousRestore = list.FindLastIndex(last, e => e.Kind == "power_restored");
+            var cut = list[list.FindIndex(previousRestore + 1, e => e.Kind == "power_cut")];
+            var start = list.Skip(last + 1).FirstOrDefault(e => e.Kind == "service" && e.Title.IndexOf("service started", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (start == null)
+            {
+                _state.OutageSince = cut.Time;   // settled by the first reading
+                _carriedOutage = true;
+                return null;
+            }
+            _state.LastOutageEnd = Math.Max(_state.LastOutageEnd, start.Time);
+            _state.LastBatteryUseEnd = Math.Max(_state.LastBatteryUseEnd, start.Time);
+            return RestoredWhileOffText(FromMs(cut.Time), FromMs(start.Time));
+        }
+
+        /// <summary>The message of a "power restored while Windows was off" event.</summary>
+        internal static string RestoredWhileOffText(DateTime cutUtc, DateTime backByUtc)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            DateTime cut = cutUtc.ToLocalTime(), back = backByUtc.ToLocalTime();
+            string backText = back.Date == cut.Date ? back.ToString("HH:mm", inv) : back.ToString("d MMM HH:mm", inv);
+            return $"The power cut that started on {cut.ToString("d MMM", inv)} at {cut.ToString("HH:mm", inv)} ended while Windows was off: " +
+                   $"the power was back by {backText}, when the app started again. It can't tell exactly when the power returned, " +
+                   "or how long the UPS kept running on battery after Windows shut down.";
         }
 
         /// <summary>Measurements of method 4 taken within 10 minutes after the service started (call inside the lock).</summary>
@@ -301,9 +386,18 @@ namespace CrownUps.Service
 
             lock (_lock)
             {
+                // A power cut was going on when the service stopped. The first reading tells whether it still is (same cut: don't
+                // count it again) or the power came back while Windows was off (it ended no later than now).
+                if (_carriedOutage && (r != null || outage))
+                {
+                    _carriedOutage = false;
+                    if (outage) _wasOutage = true;
+                    else { _state.OutageSince = 0; _state.LastOutageEnd = Now(); _state.LastBatteryUseEnd = Now(); Save(); }
+                }
                 if (outage) _state.OnBatterySeconds += dt;
-                if (_wasOutage && !outage) { _state.LastOutageEnd = Now(); _state.LastBatteryUseEnd = Now(); Save(); }
-                if (!_wasOutage && outage) { _state.OutageCount++; Save(); }
+                if (_wasOutage && !outage) { _state.OutageSince = 0; _state.LastOutageEnd = Now(); _state.LastBatteryUseEnd = Now(); Save(); }
+                else if (!_wasOutage && outage) { _state.OutageCount++; _state.OutageSince = Now(); Save(); }
+                else if (outage) Save();   // every poll, so the time on battery survives Windows shutting down during the cut
                 _wasOutage = outage;
             }
 

@@ -118,6 +118,14 @@ namespace CrownUps.Service
 
         private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+        /// <summary>Saved readings of the last few minutes (unix ms, status, battery volts), oldest first. Used at service start.</summary>
+        public List<Tuple<long, string, double>> RecentBatteryReadings(int minutes)
+        {
+            long from = NowMs() - minutes * 60000L;
+            lock (_lock)
+                return _samples.Where(s => s.T >= from).Select(s => Tuple.Create(s.T, s.Status, double.IsNaN(s.V[4]) ? 0 : s.V[4])).ToList();
+        }
+
         /// <summary>Reads one daily CSV file (an empty list if it is missing or unreadable).</summary>
         private static List<Sample> ReadCsv(string file)
         {
