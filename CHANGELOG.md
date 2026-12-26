@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Changing the Windows clock during a power cut (by hand, or when Windows corrects the time) no longer delays the automatic
+  shutdown. Setting the clock back 20 minutes used to delay it by 20 minutes.
+- After the clock was set back while the UPS was disconnected, the app could take that long to reconnect and miss a power
+  cut. It now keeps trying every few seconds.
+- If Windows accepts the shutdown but is still on a minute after it should have turned off (for example because the shutdown
+  was cancelled or blocked), the app now says so and tries again while the power is out. It used to ask only once. If Windows
+  accepts hibernation but stays on, the app shuts it down instead.
+
 ## [1.2.6] - 2026-12-17
 
 The dashboard was checked against WCAG 2.2 level AA, the accessibility standard also published as ISO/IEC 40500 and used by

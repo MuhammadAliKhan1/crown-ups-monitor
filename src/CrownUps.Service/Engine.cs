@@ -22,6 +22,11 @@ namespace CrownUps.Service
         internal const int ErrorShutdownInProgress = 1115;
         /// <summary>Seconds to wait before trying again when shutdown.exe fails.</summary>
         internal const int ShutdownRetrySeconds = 30;
+        /// <summary>
+        /// If the app is still running on battery this long after Windows should have been off, the shutdown did not happen
+        /// (cancelled with "shutdown /a", or blocked): ask again.
+        /// </summary>
+        internal const int ShutdownOverdueSeconds = 60;
         /// <summary>A UPS test bit that stays on longer than this is not trusted (a real power cut could hide behind it).</summary>
         internal const int MaxTestSeconds = 60;
         /// <summary>
@@ -37,19 +42,20 @@ namespace CrownUps.Service
         private readonly bool _dryRun;
         private readonly Func<AppSettings, IUpsTransport> _openTransport;
         private readonly Func<string, int> _runShutdownExe;
-        private readonly Func<DateTime> _utcNow;
+        private readonly Func<DateTime> _utcNow;      // the Windows clock: only for dates that are shown, saved or compared with saved ones
+        private readonly Func<DateTime> _steadyNow;   // never jumps (see SteadyClock): every timer and time field below uses this one
         private DateTime _lastVerdictCheck = DateTime.MinValue;
         private readonly object _io = new object();
         private readonly object _state = new object();
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
         private Thread _thread;
-        private DateTime _lastTickUtc = DateTime.MinValue;
+        private DateTime _lastTick = DateTime.MinValue;
 
         // Connection
         private IUpsTransport _transport;
-        private DateTime _nextConnectUtc = DateTime.MinValue;
+        private DateTime _nextConnect = DateTime.MinValue;
         private int _failCount;
-        private DateTime _lastReadingUtc = DateTime.MinValue;
+        private DateTime _lastReading = DateTime.MinValue;
         private int _connectFailures;
         private bool _everConnected;
         private bool _commLost;
@@ -61,35 +67,35 @@ namespace CrownUps.Service
 
         // Readings and power state
         private UpsReading _latest;
-        private DateTime? _onBatterySinceUtc;   // when the power cut started (for events and statistics)
-        private DateTime? _countdownFromUtc;    // when the shutdown countdown started (restarts after Windows wakes up)
+        private DateTime? _onBatterySince;   // when the power cut started (for events and statistics)
+        private DateTime? _countdownFrom;    // when the shutdown countdown started (restarts after Windows wakes up)
         private bool _lowBatterySent;
         private bool _overload;
-        private DateTime _testStartedUtc = DateTime.MinValue;
-        private DateTime? _upsTestSeenUtc;      // when the UPS's "test in progress" bit was first seen
-        private DateTime? _lastTestBitUtc;      // when the test bit was last seen
+        private DateTime _testStarted = DateTime.MinValue;
+        private DateTime? _upsTestSeen;      // when the UPS's "test in progress" bit was first seen
+        private DateTime? _lastTestBit;      // when the test bit was last seen
         private double _mainsInputVoltage;      // input voltage on the last normal reading on mains
         private bool _resumedDuringOutage;
         private bool _firstReadingSeen;         // the first reading settles a power cut that was going on when the service stopped
 
         // Shutdown state
         private bool _shutdownIssued;
-        private DateTime? _shutdownIssuedUtc;
-        private DateTime? _hibernateAtUtc;
+        private DateTime? _shutdownIssuedAt;
+        private DateTime? _hibernateAt;
         private bool _hibernated;               // shutdown.exe /h succeeded; cleared when Windows wakes up
         private bool _hibernateFailed;          // fall back to shutting down for the rest of this power cut
         private int _issuedWarningSeconds;
-        private DateTime? _shutdownRetryAtUtc;
+        private DateTime? _shutdownRetryAt;
         private int _shutdownFailures;
 
         public Engine(SettingsStore settings, EventStore events, HistoryStore history, BatteryHealth battery, bool dryRun)
-            : this(settings, events, history, battery, dryRun, TransportFactory.Open, RunShutdownExe, () => DateTime.UtcNow)
+            : this(settings, events, history, battery, dryRun, TransportFactory.Open, RunShutdownExe, () => DateTime.UtcNow, () => SteadyClock.Now)
         {
         }
 
-        /// <summary>For tests: replaceable UPS connection, shutdown.exe runner (returns its exit code) and clock.</summary>
+        /// <summary>For tests: replaceable UPS connection, shutdown.exe runner (returns its exit code), Windows clock and steady clock.</summary>
         internal Engine(SettingsStore settings, EventStore events, HistoryStore history, BatteryHealth battery, bool dryRun,
-            Func<AppSettings, IUpsTransport> openTransport, Func<string, int> runShutdownExe, Func<DateTime> utcNow)
+            Func<AppSettings, IUpsTransport> openTransport, Func<string, int> runShutdownExe, Func<DateTime> utcNow, Func<DateTime> steadyNow)
         {
             _settings = settings;
             _events = events;
@@ -99,6 +105,7 @@ namespace CrownUps.Service
             _openTransport = openTransport;
             _runShutdownExe = runShutdownExe;
             _utcNow = utcNow;
+            _steadyNow = steadyNow;
         }
 
         public BatteryHealth Battery => _battery;
@@ -131,7 +138,7 @@ namespace CrownUps.Service
             {
                 _transport?.Dispose();
                 _transport = null;
-                _nextConnectUtc = DateTime.MinValue;
+                _nextConnect = DateTime.MinValue;
             }
         }
 
@@ -140,15 +147,15 @@ namespace CrownUps.Service
             DateTime lastCleanup = DateTime.MinValue;
             while (!_stop.WaitOne(0))
             {
-                var started = DateTime.UtcNow;
+                var started = SteadyClock.Now;
                 var s = _settings.Current;
                 try
                 {
                     Tick(s);
-                    if ((DateTime.Now - lastCleanup).TotalHours >= 6)
+                    if ((SteadyClock.Now - lastCleanup).TotalHours >= 6)
                     {
                         _history.Cleanup(s.HistoryDays);
-                        lastCleanup = DateTime.Now;
+                        lastCleanup = SteadyClock.Now;
                     }
                 }
                 catch (Exception ex)
@@ -157,7 +164,7 @@ namespace CrownUps.Service
                 }
                 // Always the normal interval: polling the MEC0003 chip every half second during battery tests (1.2.0)
                 // made it stop answering for several seconds (ERROR_DEVICE_NOT_CONNECTED), so faster polling was removed.
-                int wait = s.PollSeconds * 1000 - (int)(DateTime.UtcNow - started).TotalMilliseconds;
+                int wait = s.PollSeconds * 1000 - (int)(SteadyClock.Now - started).TotalMilliseconds;
                 _stop.WaitOne(Math.Max(200, wait));
             }
         }
@@ -165,32 +172,32 @@ namespace CrownUps.Service
         /// <summary>One poll: read the UPS, then update power state, shutdown, battery health and the automatic test.</summary>
         internal void Tick(AppSettings s)
         {
-            DateTime now = _utcNow();
+            DateTime now = _steadyNow();
             // Polls run every few seconds, so a long gap means Windows was asleep or hibernating.
-            if (_lastTickUtc != DateTime.MinValue && (now - _lastTickUtc).TotalSeconds > Math.Max(30, s.PollSeconds * 5))
-                OnResumed(now, (now - _lastTickUtc).TotalSeconds);
-            _lastTickUtc = now;
+            if (_lastTick != DateTime.MinValue && (now - _lastTick).TotalSeconds > Math.Max(30, s.PollSeconds * 5))
+                OnResumed(now, (now - _lastTick).TotalSeconds);
+            _lastTick = now;
 
             UpsReading reading = null;
             lock (_io)
             {
-                if (_transport == null && now >= _nextConnectUtc) Connect(s);
+                if (_transport == null && now >= _nextConnect) Connect(s);
                 if (_transport != null)
                 {
                     try
                     {
                         string reply = _transport.Send(MegatecCommand.Status);
-                        reading = MegatecParser.ParseStatus(reply, _nominalBatteryVoltage, new DateTimeOffset(now).ToUnixTimeMilliseconds());
+                        reading = MegatecParser.ParseStatus(reply, _nominalBatteryVoltage, new DateTimeOffset(_utcNow()).ToUnixTimeMilliseconds());
                         _failCount = 0;
                         _lastError = null;
-                        _lastReadingUtc = now;
+                        _lastReading = now;
                     }
                     catch (Exception ex)
                     {
                         _failCount++;
                         _lastError = ex.Message;
                         // 3 failed polls, and at least 5 seconds without a reading (polls are faster while measuring).
-                        if (_failCount >= 3 && (now - _lastReadingUtc).TotalSeconds >= 5) Disconnect(ex.Message);
+                        if (_failCount >= 3 && (now - _lastReading).TotalSeconds >= 5) Disconnect(ex.Message);
                     }
                 }
             }
@@ -203,13 +210,13 @@ namespace CrownUps.Service
             Evaluate(s, reading);
 
             bool outage;
-            lock (_state) outage = _onBatterySinceUtc != null;
-            bool testActive = (_utcNow() - _testStartedUtc).TotalSeconds < 25;
+            lock (_state) outage = _onBatterySince != null;
+            bool testActive = (_steadyNow() - _testStarted).TotalSeconds < 25;
             _battery.Observe(reading, outage, testActive, s);
             MaybeAutoTest(s, reading);
-            if ((_utcNow() - _lastVerdictCheck).TotalHours >= 1)
+            if ((_steadyNow() - _lastVerdictCheck).TotalHours >= 1)
             {
-                _lastVerdictCheck = _utcNow();
+                _lastVerdictCheck = _steadyNow();
                 _battery.CheckVerdict(s);
             }
         }
@@ -227,11 +234,11 @@ namespace CrownUps.Service
                 {
                     _hibernated = false;
                     _shutdownIssued = false;
-                    _shutdownIssuedUtc = null;
+                    _shutdownIssuedAt = null;
                 }
-                if (_onBatterySinceUtc != null)
+                if (_onBatterySince != null)
                 {
-                    _countdownFromUtc = now;
+                    _countdownFrom = now;
                     _resumedDuringOutage = true;
                 }
             }
@@ -241,20 +248,21 @@ namespace CrownUps.Service
         private void MaybeAutoTest(AppSettings s, UpsReading r)
         {
             if (s.BatteryAutoTestDays <= 0 || r == null) return;
-            DateTime now = _utcNow();
-            if (r.OnBattery || r.TestInProgress || _onBatterySinceUtc != null || (now - _testStartedUtc).TotalMinutes < 10) return;
+            DateTime now = _steadyNow();
+            if (r.OnBattery || r.TestInProgress || _onBatterySince != null || (now - _testStarted).TotalMinutes < 10) return;
             if ((r.BatteryCharge ?? 0) < 100) return;                                  // battery must be full
             // Interval, 24 h after a power cut, 12 h since the battery was last used: the same rule the Battery page shows.
-            if (now < _battery.AutoTestDueUtc(s, out _)) return;
+            DateTime utc = _utcNow();   // compared with saved dates and the time of day
+            if (utc < _battery.AutoTestDueUtc(s, out _)) return;
             // At least 10 minutes of charging-voltage readings first (1.2.2 tested one second after the PC started).
             if (!_battery.RestDataReady) return;
-            if (!s.InBatteryTestHours(now.ToLocalTime().Hour)) return;               // chosen hours only (the UPS beeps)
+            if (!s.InBatteryTestHours(utc.ToLocalTime().Hour)) return;               // chosen hours only (the UPS beeps)
             try
             {
                 lock (_io)
                 {
                     if (_transport == null) return;
-                    _testStartedUtc = now;
+                    _testStarted = now;
                     _transport.Send(MegatecCommand.TestQuick);
                 }
                 _battery.MarkTestStarted();
@@ -289,7 +297,7 @@ namespace CrownUps.Service
             {
                 _transport = null;
                 _lastError = ex.Message;
-                _nextConnectUtc = _utcNow().AddSeconds(5);
+                _nextConnect = _steadyNow().AddSeconds(5);
                 _connectFailures++;
                 if (!_commLost && (_everConnected || _connectFailures >= 3))
                 {
@@ -304,7 +312,7 @@ namespace CrownUps.Service
         {
             _transport?.Dispose();
             _transport = null;
-            _nextConnectUtc = _utcNow().AddSeconds(2);
+            _nextConnect = _steadyNow().AddSeconds(2);
             lock (_state) _latest = null;
             if (!_commLost)
             {
@@ -320,12 +328,12 @@ namespace CrownUps.Service
         private void TrackUpsTest(UpsReading r, DateTime now)
         {
             if (!r.OnBattery && !r.TestInProgress && (r.InputVoltage ?? 0) > 0) _mainsInputVoltage = r.InputVoltage.Value;
-            if (!r.TestInProgress) { _upsTestSeenUtc = null; return; }
-            _lastTestBitUtc = now;
-            if (_upsTestSeenUtc != null) return;
-            _upsTestSeenUtc = now;
-            if ((now - _testStartedUtc).TotalSeconds < MaxTestSeconds || _onBatterySinceUtc != null) return;
-            _testStartedUtc = now;
+            if (!r.TestInProgress) { _upsTestSeen = null; return; }
+            _lastTestBit = now;
+            if (_upsTestSeen != null) return;
+            _upsTestSeen = now;
+            if ((now - _testStarted).TotalSeconds < MaxTestSeconds || _onBatterySince != null) return;
+            _testStarted = now;
             _battery.MarkTestStarted();
             _events.Add("command", "info", "Battery test started on the UPS",
                 "Not started by this app (for example with the UPS's own test button). It is not treated as a power cut.");
@@ -333,7 +341,7 @@ namespace CrownUps.Service
 
         private void Evaluate(AppSettings s, UpsReading r)
         {
-            DateTime now = _utcNow();
+            DateTime now = _steadyNow();
             bool onBattery;
             if (r != null)
             {
@@ -341,21 +349,21 @@ namespace CrownUps.Service
                 onBattery = r.OnBattery;
                 // A battery test switches to battery for ~10 s: not a power cut. Only while no power cut is already
                 // running, and only for a limited time, so a stuck test bit cannot hide a real one.
-                if (onBattery && r.TestInProgress && _onBatterySinceUtc == null && _upsTestSeenUtc.HasValue &&
-                    (now - _upsTestSeenUtc.Value).TotalSeconds < MaxTestSeconds)
+                if (onBattery && r.TestInProgress && _onBatterySince == null && _upsTestSeen.HasValue &&
+                    (now - _upsTestSeen.Value).TotalSeconds < MaxTestSeconds)
                     onBattery = false;
                 // The end of a test: the UPS drops the test bit a moment before the on-battery bit. If the mains input still
                 // reads normal (within 10% of before the test), it's that tail, not a power cut. A real cut reads ~0 V, and a
                 // brownout that sends the UPS to battery reads well below normal, so both are still caught.
-                if (onBattery && !r.TestInProgress && _onBatterySinceUtc == null && _lastTestBitUtc.HasValue &&
-                    (now - _lastTestBitUtc.Value).TotalSeconds < TestTailSeconds &&
+                if (onBattery && !r.TestInProgress && _onBatterySince == null && _lastTestBit.HasValue &&
+                    (now - _lastTestBit.Value).TotalSeconds < TestTailSeconds &&
                     _mainsInputVoltage > 0 && (r.InputVoltage ?? 0) >= 0.9 * _mainsInputVoltage)
                     onBattery = false;
             }
             else
             {
                 // No reading: if the power was already out, keep counting (the USB link may have died with it).
-                onBattery = _onBatterySinceUtc != null;
+                onBattery = _onBatterySince != null;
             }
 
             // A power cut was going on when the service stopped (usually: this app shut Windows down during it).
@@ -365,14 +373,14 @@ namespace CrownUps.Service
                 _firstReadingSeen = true;
                 earlierCut = _battery.UnfinishedOutageSince;
                 if (earlierCut != null && !onBattery)
-                    _events.Add("power_restored", "good", "Power restored while Windows was off", BatteryHealth.RestoredWhileOffText(earlierCut.Value, now));
+                    _events.Add("power_restored", "good", "Power restored while Windows was off", BatteryHealth.RestoredWhileOffText(earlierCut.Value, _utcNow()));
             }
 
             if (onBattery)
             {
-                if (_onBatterySinceUtc == null)
+                if (_onBatterySince == null)
                 {
-                    lock (_state) { _onBatterySinceUtc = now; _countdownFromUtc = now; }
+                    lock (_state) { _onBatterySince = now; _countdownFrom = now; }
                     string still = earlierCut != null
                         ? $"The power cut that started at {earlierCut.Value.ToLocalTime():HH:mm} is still going on. " : "";
                     _events.Add("power_cut", "warning", "Power cut: running on UPS battery", still +
@@ -388,7 +396,7 @@ namespace CrownUps.Service
                             ? $"Still on UPS battery. Windows will shut down in {s.ShutdownAfterSeconds} seconds unless power returns."
                             : "Still running on UPS battery.");
                 }
-                double elapsed = (now - (_countdownFromUtc ?? _onBatterySinceUtc.Value)).TotalSeconds;
+                double elapsed = (now - (_countdownFrom ?? _onBatterySince.Value)).TotalSeconds;
                 bool low = r?.BatteryLow ?? false;
                 if (low && !_lowBatterySent)
                 {
@@ -396,7 +404,11 @@ namespace CrownUps.Service
                     _events.Add("low_battery", "critical", "UPS battery is low", "The UPS reports low battery.");
                 }
 
-                bool waitingToRetry = _shutdownRetryAtUtc.HasValue && now < _shutdownRetryAtUtc.Value;
+                if (_shutdownIssued && !_dryRun && s.ShutdownEnabled && _shutdownIssuedAt.HasValue &&
+                    (now - _shutdownIssuedAt.Value).TotalSeconds >= _issuedWarningSeconds + ShutdownOverdueSeconds)
+                    ShutdownOverdue(s);
+
+                bool waitingToRetry = _shutdownRetryAt.HasValue && now < _shutdownRetryAt.Value;
                 if (s.ShutdownEnabled && !_shutdownIssued && !waitingToRetry)
                 {
                     string reason = null;
@@ -406,22 +418,22 @@ namespace CrownUps.Service
                     if (reason != null) IssueShutdown(s, reason);
                 }
             }
-            else if (_onBatterySinceUtc != null)
+            else if (_onBatterySince != null)
             {
-                double elapsed = (now - _onBatterySinceUtc.Value).TotalSeconds;
+                double elapsed = (now - _onBatterySince.Value).TotalSeconds;
                 _events.Add("power_restored", "good", "Power restored", $"Mains power returned after {elapsed:0} seconds on battery.");
                 if (_shutdownIssued) CancelShutdown();
-                lock (_state) { _onBatterySinceUtc = null; _countdownFromUtc = null; }
+                lock (_state) { _onBatterySince = null; _countdownFrom = null; }
                 _lowBatterySent = false;
                 _resumedDuringOutage = false;
-                _shutdownRetryAtUtc = null;
+                _shutdownRetryAt = null;
                 _shutdownFailures = 0;
                 _hibernateFailed = false;
             }
 
-            if (_hibernateAtUtc != null && now >= _hibernateAtUtc.Value)
+            if (_hibernateAt != null && now >= _hibernateAt.Value)
             {
-                _hibernateAtUtc = null;
+                _hibernateAt = null;
                 Hibernate();
             }
 
@@ -447,7 +459,7 @@ namespace CrownUps.Service
             lock (_state)
             {
                 _shutdownIssued = true;
-                _shutdownIssuedUtc = _utcNow();
+                _shutdownIssuedAt = _steadyNow();
                 _issuedWarningSeconds = s.ShutdownWarningSeconds;
             }
             bool hibernate = s.ShutdownAction == "hibernate" && !_hibernateFailed;
@@ -461,7 +473,7 @@ namespace CrownUps.Service
                 ServiceLog.Write("Trying again: " + title);
             if (_dryRun) return;
 
-            if (hibernate) _hibernateAtUtc = _utcNow().AddSeconds(s.ShutdownWarningSeconds);
+            if (hibernate) _hibernateAt = _steadyNow().AddSeconds(s.ShutdownWarningSeconds);
             else StartShutdown(s.ShutdownWarningSeconds, reason);
         }
 
@@ -493,6 +505,7 @@ namespace CrownUps.Service
             }
             // Hibernation is often turned off (powercfg /h off). Never leave the PC running on battery: shut down instead.
             _hibernateFailed = true;
+            lock (_state) { _shutdownIssuedAt = _steadyNow(); _issuedWarningSeconds = 0; }
             _events.Add("shutdown", "critical", "Hibernate failed: shutting down Windows instead",
                 $"Windows could not hibernate (error {rc}). Hibernation may be turned off on this PC; \"powercfg /h on\" in an administrator terminal turns it on.");
             StartShutdown(0, "hibernate failed");
@@ -504,9 +517,9 @@ namespace CrownUps.Service
             lock (_state)
             {
                 _shutdownIssued = false;
-                _shutdownIssuedUtc = null;
+                _shutdownIssuedAt = null;
             }
-            _shutdownRetryAtUtc = _utcNow().AddSeconds(ShutdownRetrySeconds);
+            _shutdownRetryAt = _steadyNow().AddSeconds(ShutdownRetrySeconds);
             if (_shutdownFailures == 1)
                 _events.Add("shutdown_failed", "critical", "Could not shut Windows down",
                     $"{detail}. Trying again every {ShutdownRetrySeconds} seconds while the power is out. Save your work and shut down by hand.");
@@ -514,10 +527,34 @@ namespace CrownUps.Service
                 ServiceLog.Write($"Shutdown attempt {_shutdownFailures} failed: {detail}");
         }
 
+        /// <summary>
+        /// Windows accepted the shutdown (or hibernate) but is still running on battery well after it should have been off. Clears
+        /// the pending shutdown so the normal triggers issue it again. If Windows is only slow to shut down, asking again is
+        /// harmless (shutdown.exe answers "in progress").
+        /// </summary>
+        private void ShutdownOverdue(AppSettings s)
+        {
+            bool hibernate = s.ShutdownAction == "hibernate" && !_hibernateFailed;
+            if (hibernate) _hibernateFailed = true;   // it did not work: shut down for the rest of this power cut
+            _shutdownFailures++;
+            lock (_state)
+            {
+                _hibernated = false;
+                _shutdownIssued = false;
+                _shutdownIssuedAt = null;
+            }
+            if (_shutdownFailures == 1)
+                _events.Add("shutdown_failed", "critical", hibernate ? "Windows did not hibernate" : "Windows did not shut down",
+                    "It is still running on UPS battery, so the app is shutting it down again. The shutdown may have been cancelled or blocked. " +
+                    "To keep working on battery, turn off automatic shutdown in Settings.");
+            else
+                ServiceLog.Write($"Windows is still running after shutdown attempt {_shutdownFailures}; trying again");
+        }
+
         private void CancelShutdown()
         {
-            bool wasHibernate = _hibernateAtUtc != null;
-            _hibernateAtUtc = null;
+            bool wasHibernate = _hibernateAt != null;
+            _hibernateAt = null;
             if (!_dryRun && !wasHibernate)
             {
                 int rc = _runShutdownExe("/a");
@@ -526,7 +563,7 @@ namespace CrownUps.Service
             lock (_state)
             {
                 _shutdownIssued = false;
-                _shutdownIssuedUtc = null;
+                _shutdownIssuedAt = null;
             }
             _events.Add("shutdown_cancelled", "good", "Shutdown cancelled", "Power returned before Windows turned off.");
         }
@@ -580,13 +617,13 @@ namespace CrownUps.Service
             if (cmd == MegatecCommand.TestQuick)
             {
                 bool powerCut;
-                lock (_state) powerCut = _onBatterySinceUtc != null || (_latest?.OnBattery ?? false);
+                lock (_state) powerCut = _onBatterySince != null || (_latest?.OnBattery ?? false);
                 if (powerCut) throw new InvalidOperationException("Not available during a power cut: the battery is already in use.");
             }
             lock (_io)
             {
                 if (_transport == null) throw new InvalidOperationException("The UPS is not connected.");
-                if (cmd == MegatecCommand.TestQuick) _testStartedUtc = _utcNow();
+                if (cmd == MegatecCommand.TestQuick) _testStarted = _steadyNow();
                 _transport.Send(cmd);
             }
             if (cmd == MegatecCommand.TestQuick) _battery.MarkTestStarted();
@@ -617,7 +654,10 @@ namespace CrownUps.Service
         public Dictionary<string, object> GetStatus()
         {
             var s = _settings.Current;
-            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long now = new DateTimeOffset(_utcNow()).ToUnixTimeMilliseconds();
+            DateTime steady = _steadyNow();
+            // The timers run on the steady clock; the dashboard gets them as Windows-clock times relative to serverTime.
+            long? ToMs(DateTime? t) => t.HasValue ? now - (long)(steady - t.Value).TotalMilliseconds : (long?)null;
             UpsReading r;
             DateTime? obSince, countdownFrom, issuedAt;
             bool issued;
@@ -625,17 +665,17 @@ namespace CrownUps.Service
             lock (_state)
             {
                 r = _latest;
-                obSince = _onBatterySinceUtc;
-                countdownFrom = _countdownFromUtc;
+                obSince = _onBatterySince;
+                countdownFrom = _countdownFrom;
                 issued = _shutdownIssued;
-                issuedAt = _shutdownIssuedUtc;
+                issuedAt = _shutdownIssuedAt;
                 warn = _issuedWarningSeconds;
             }
 
-            long? obMs = obSince.HasValue ? new DateTimeOffset(obSince.Value).ToUnixTimeMilliseconds() : (long?)null;
-            long? countdownMs = countdownFrom.HasValue ? new DateTimeOffset(countdownFrom.Value).ToUnixTimeMilliseconds() : obMs;
+            long? obMs = ToMs(obSince);
+            long? countdownMs = ToMs(countdownFrom) ?? obMs;
             long? dueMs = countdownMs.HasValue && s.ShutdownEnabled && s.ShutdownAfterSeconds > 0 ? countdownMs + s.ShutdownAfterSeconds * 1000L : null;
-            long? issuedMs = issuedAt.HasValue ? new DateTimeOffset(issuedAt.Value).ToUnixTimeMilliseconds() : (long?)null;
+            long? issuedMs = ToMs(issuedAt);
 
             return new Dictionary<string, object>
             {

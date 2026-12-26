@@ -17,6 +17,9 @@ namespace CrownUps.Tests
         private readonly Dictionary<string, object> _settingsValues;
         public FakeUps Ups { get; } = new FakeUps();
         public DateTime Now { get; set; } = new DateTime(2026, 12, 10, 3, 0, 0, DateTimeKind.Utc);
+        private TimeSpan _clockChange;
+        /// <summary>Someone (or a time sync) changes the Windows clock; no real time passes.</summary>
+        public void ChangeWindowsClock(TimeSpan by) { Now += by; _clockChange += by; }
         /// <summary>Every shutdown.exe call, with its arguments.</summary>
         public List<string> Calls { get; } = new List<string>();
         /// <summary>Exit code shutdown.exe returns for given arguments (0 = accepted).</summary>
@@ -39,8 +42,9 @@ namespace CrownUps.Tests
             Events = new EventStore(Path.Combine(_dir.Path, "logs", "events.log"));
             var history = new HistoryStore(Path.Combine(_dir.Path, "history"));
             var battery = new BatteryHealth(Path.Combine(_dir.Path, "battery.json"), Events, () => Now);
-            Engine = new Engine(Settings, Events, history, battery, false, s => Ups,
-                args => { Calls.Add(args); return ExitCode(args); }, () => Now);
+            Engine = new Engine(Settings, Events, history, battery, false,
+                s => Ups.Unplugged ? throw new IOException("UPS not found") : Ups,
+                args => { Calls.Add(args); return ExitCode(args); }, () => Now, () => Now - _clockChange);
         }
 
         public void Tick() => Engine.Tick(Settings.Current);
@@ -221,8 +225,8 @@ namespace CrownUps.Tests
                 h.ExitCode = args => 0;
                 h.Advance(30);
                 Assert.Equal(3, h.CallsStartingWith("/s "));
-                h.Advance(120);
-                Assert.Equal(3, h.CallsStartingWith("/s "));   // accepted: no more attempts
+                h.Advance(60);
+                Assert.Equal(3, h.CallsStartingWith("/s "));   // accepted: Windows gets time to shut down
             }
         }
 
@@ -268,8 +272,8 @@ namespace CrownUps.Tests
                 Assert.Equal("/h", h.Calls[0]);
                 Assert.StartsWith("/s /f /t 0 ", h.Calls[1]);
                 Assert.Contains(h.AllEvents, e => e.Title.StartsWith("Hibernate failed"));
-                h.Advance(120);
-                Assert.Equal(2, h.Calls.Count);
+                h.Advance(50);
+                Assert.Equal(2, h.Calls.Count);   // accepted: Windows gets time to shut down
             }
         }
 
@@ -305,6 +309,107 @@ namespace CrownUps.Tests
                 Assert.Equal(new[] { "/h" }, h.Calls);
                 Assert.Equal(1, h.Count("power_restored"));
                 Assert.Equal(0, h.Count("shutdown_cancelled"));
+            }
+        }
+
+        [Theory]
+        [InlineData(-20)]
+        [InlineData(20)]
+        public void ChangingTheWindowsClockDoesNotMoveTheShutdown(int minutes)
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                h.Advance(10);
+                h.ChangeWindowsClock(TimeSpan.FromMinutes(minutes));
+
+                h.Tick();
+                var status = h.Engine.GetStatus();
+                var shutdown = (Dictionary<string, object>)status["shutdown"];
+                Assert.Equal(20000, (long)shutdown["dueAt"] - (long)status["serverTime"]);   // the dashboard still counts down right
+
+                h.Advance(18);
+                Assert.Equal(0, h.CallsStartingWith("/s "));
+                h.Advance(2);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+                Assert.DoesNotContain(h.AllEvents, e => e.Title == "Windows woke up during the power cut");
+            }
+        }
+
+        [Fact]
+        public void ReconnectsAndCatchesAPowerCutAfterTheWindowsClockWentBack()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.Tick();
+                h.Ups.Unplugged = true;
+                h.Advance(20);
+                Assert.Equal(1, h.Count("comm_lost"));
+
+                h.ChangeWindowsClock(TimeSpan.FromHours(-1));
+                h.Ups.Unplugged = false;
+                h.Ups.Status = FakeUps.OnBattery;
+                h.Advance(6);   // it tries every 5 seconds
+                Assert.Equal(1, h.Count("comm_restored"));
+                Assert.Equal(1, h.Count("power_cut"));
+                h.Advance(30);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+            }
+        }
+
+        [Fact]
+        public void ShutsDownAgainWhenWindowsStaysOn()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                h.Advance(30);
+                Assert.Equal(1, h.CallsStartingWith("/s "));   // accepted, but cancelled with "shutdown /a"
+
+                h.Advance(10 + Engine.ShutdownOverdueSeconds - 2);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
+                h.Advance(2);
+                Assert.Equal(2, h.CallsStartingWith("/s "));
+                Assert.Contains(h.AllEvents, e => e.Kind == "shutdown_failed" && e.Title == "Windows did not shut down");
+
+                h.Advance(10 + Engine.ShutdownOverdueSeconds);
+                Assert.Equal(3, h.CallsStartingWith("/s "));
+                Assert.Equal(1, h.Count("shutdown_failed"));   // no flood of events
+                Assert.Equal(1, h.Count("shutdown"));
+
+                h.Ups.Status = FakeUps.Mains;
+                h.Tick();
+                Assert.Equal("/a", h.Calls.Last());
+                h.Advance(300);
+                Assert.Equal(3, h.CallsStartingWith("/s "));
+            }
+        }
+
+        [Fact]
+        public void ShutsDownInsteadWhenWindowsAcceptsHibernateButStaysOn()
+        {
+            using (var h = new EngineHarness(new Dictionary<string, object> { ["ShutdownAction"] = "hibernate" }))
+            {
+                h.StartPowerCut();
+                h.Advance(40);
+                Assert.Equal(new[] { "/h" }, h.Calls);
+                h.Advance(Engine.ShutdownOverdueSeconds);
+                Assert.Equal(2, h.Calls.Count);
+                Assert.StartsWith("/s /f /t 10 ", h.Calls[1]);
+                Assert.Contains(h.AllEvents, e => e.Title == "Windows did not hibernate");
+            }
+        }
+
+        [Fact]
+        public void DoesNotAskAgainWhenAutomaticShutdownIsTurnedOff()
+        {
+            using (var h = new EngineHarness())
+            {
+                h.StartPowerCut();
+                h.Advance(30);
+                h.Settings.Update(new Dictionary<string, object> { ["ShutdownEnabled"] = false });
+                h.Advance(300);
+                Assert.Equal(1, h.CallsStartingWith("/s "));
             }
         }
 

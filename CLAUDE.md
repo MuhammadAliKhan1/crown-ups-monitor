@@ -132,8 +132,14 @@ Power back before then → `shutdown /a`. Hibernate option uses its own countdow
 the timer keeps running.
 - **Exit codes are checked.** `/s` failing → `shutdown_failed` event (once) and a retry every 30 s while on battery. 1190 (a shutdown is
   already scheduled) → `/a` and issue ours. `/h` failing (hibernation off) → shut down at once (`/t 0`) for the rest of that power cut.
+- **Still on after the shutdown (unreleased, after 1.2.6):** an accepted shutdown or hibernate that leaves Windows running on battery for
+  `ShutdownOverdueSeconds` (60 s) past its off time → `shutdown_failed` event (once) and it is issued again (hibernate falls back to
+  shutdown), repeating while the power is out. So `shutdown /a` only postpones it; turning automatic shutdown off in Settings stops it.
+- **Two clocks (unreleased, after 1.2.6):** every timer and time field in `Engine` uses `_steadyNow` (`SteadyClock`, `GetTickCount64`: never jumps, keeps
+  counting during sleep). `_utcNow` is only for dates that are shown, saved or compared with saved ones; `GetStatus` converts the timers.
+  Don't mix them. `BatteryHealth` still uses the Windows clock. In tests, `EngineHarness.ChangeWindowsClock` moves only the Windows clock.
 - **Wake-up:** a poll gap > max(30 s, 5 polls) means Windows slept or hibernated. A finished hibernate is no longer "issued", and if the
-  power is still out the countdown restarts from the wake-up (`_countdownFromUtc`; `_onBatterySinceUtc` keeps the real outage start).
+  power is still out the countdown restarts from the wake-up (`_countdownFrom`; `_onBatterySince` keeps the real outage start).
 - **Battery tests:** OB + CAL is **not** a power cut, whoever started the test (dashboard, auto test, or the UPS's own button), for up to
   60 s after CAL first appears, and never while a power cut is already running. A test the app didn't start is logged and counted for battery health.
   `test.quick` is refused during a power cut.
@@ -216,7 +222,7 @@ src\CrownUps.Tray\bin\Release\net48\CrownUPS.exe --data devdata
 - Screenshots for the README: headless Edge against `http://localhost:47815/#dashboard` (or `#history`, `#battery`) with `--window-size=1600,1000 --virtual-time-budget=8000`.
 - Installing a new build locally needs a **UAC prompt** (the owner must click Yes). Upgrades stop the service and tray, replace files, and restart the service.
 - Unit tests (xUnit, net48): `dotnet test tests\CrownUps.Tests -c Release`. CI runs them before building. The service project
-  exposes internals to the tests (`InternalsVisibleTo`); `Engine` has an internal constructor taking the transport opener, the `shutdown.exe` runner and the clock.
+  exposes internals to the tests (`InternalsVisibleTo`); `Engine` has an internal constructor taking the transport opener, the `shutdown.exe` runner, the Windows clock and the steady clock.
 - SDK pinned by `global.json` (10.0.100, roll forward to the latest feature band).
 
 ## Release process

@@ -36,12 +36,15 @@ namespace CrownUps.Tests
         public const string Brownout = "(150.0 000.0 230.0 040 50.0 25.6 29.0 10001000";
 
         public string Status { get; set; } = Mains;
+        /// <summary>The USB cable is out: no replies, and the device cannot be opened.</summary>
+        public bool Unplugged { get; set; }
         public List<MegatecCommand> Sent { get; } = new List<MegatecCommand>();
 
         public string Description => "Fake UPS";
 
         public string Send(MegatecCommand command)
         {
+            if (Unplugged) throw new IOException("No reply from UPS");
             switch (command)
             {
                 case MegatecCommand.Status: return Status;
